@@ -1,0 +1,220 @@
+{
+  "entities": {
+    "PilotGrant": {
+      "title": "PilotGrant",
+      "description": "Allowlist grant created only by platform operator outside the client app to authorize creating one pilot school.",
+      "type": "object",
+      "properties": {
+        "allowedEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Lowercase verified Google email allowed to redeem this grant."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["AVAILABLE", "USED", "REVOKED"],
+          "description": "Grant lifecycle status."
+        },
+        "issuedNote": {
+          "type": "string",
+          "description": "Optional operator note."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional expiration timestamp."
+        },
+        "usedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID that redeemed the grant."
+        },
+        "usedSchoolId": {
+          "type": "string",
+          "description": "School ID atomically created when consuming this grant."
+        },
+        "usedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp() upon consumption."
+        }
+      },
+      "required": ["allowedEmail", "status"]
+    },
+    "School": {
+      "title": "School",
+      "description": "Top-level isolated tenant document for an Iraqi school.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "School display name (2-120 chars)." },
+        "governorate": { "type": "string", "description": "Iraqi governorate name (2-60 chars)." },
+        "district": { "type": "string", "description": "Optional district/area name." },
+        "stageType": {
+          "type": "string",
+          "enum": ["PRIMARY", "INTERMEDIATE", "PREPARATORY", "MIXED"],
+          "description": "Optional educational stage type."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PILOT_ACTIVE", "SUSPENDED", "ARCHIVED"],
+          "description": "School lifecycle status."
+        },
+        "ownerUid": { "type": "string", "description": "Founding PRINCIPAL Firebase Auth UID." },
+        "grantId": { "type": "string", "description": "Consumed pilotGrant document ID bound to this school." },
+        "allowTechAdminInvites": {
+          "type": "boolean",
+          "description": "Whether school TECH_ADMIN may invite TEACHER/ADMIN_STAFF. Defaults to false."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["name", "governorate", "status", "ownerUid", "grantId", "allowTechAdminInvites", "createdAt", "updatedAt"]
+    },
+    "SchoolMember": {
+      "title": "SchoolMember",
+      "description": "Authoritative per-school RBAC membership document. Sole source of truth for school permissions.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["PRINCIPAL", "VICE_PRINCIPAL", "TEACHER", "ADMIN_STAFF", "ACCOUNTANT", "TECH_ADMIN"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "SUSPENDED", "REVOKED"]
+        },
+        "displayName": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "inviteId": { "type": "string", "description": "Required when joining via invite; omitted for founding PRINCIPAL." },
+        "updatedByUid": { "type": "string", "description": "PRINCIPAL UID on subsequent role/status updates." },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["role", "status", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "SchoolInvite": {
+      "title": "SchoolInvite",
+      "description": "Single-use email-bound staff invitation stored by SHA-256 hash of invite code.",
+      "type": "object",
+      "properties": {
+        "targetEmail": { "type": "string", "format": "email" },
+        "role": {
+          "type": "string",
+          "enum": ["VICE_PRINCIPAL", "TEACHER", "ADMIN_STAFF", "ACCOUNTANT", "TECH_ADMIN"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "CONSUMED", "REVOKED"]
+        },
+        "maxUses": { "type": "integer", "description": "Always 1." },
+        "createdByUid": { "type": "string" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Expiry timestamp, max 14 days from creation."
+        },
+        "consumedByUid": { "type": "string" },
+        "consumedAt": { "type": "string", "format": "date-time" },
+        "revokedByUid": { "type": "string" },
+        "revokedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetEmail", "role", "status", "maxUses", "createdByUid", "createdAt", "expiresAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Append-only client-submitted activity log (not a tamper-proof forensic record).",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorRole": {
+          "type": "string",
+          "enum": ["PRINCIPAL", "VICE_PRINCIPAL", "TEACHER", "ADMIN_STAFF", "ACCOUNTANT", "TECH_ADMIN"]
+        },
+        "action": { "type": "string" },
+        "operationId": { "type": "string" },
+        "entityType": {
+          "type": "string",
+          "description": "Canonical UPPER_SNAKE_CASE entity type (e.g., SCHOOL, SCHOOL_MEMBER, SCHOOL_INVITE). Legacy mixed-case or short values remain valid for backward compatibility."
+        },
+        "entityId": { "type": "string" },
+        "summary": { "type": "string" },
+        "source": { "type": "string", "enum": ["CLIENT_APP"] },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["actorUid", "actorRole", "action", "operationId", "entityType", "entityId", "source", "createdAt"]
+    },
+    "UserSchoolLink": {
+      "title": "UserSchoolLink",
+      "description": "Personal school discovery index for a user. Does NOT grant any authority inside the school.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["PRINCIPAL", "VICE_PRINCIPAL", "TEACHER", "ADMIN_STAFF", "ACCOUNTANT", "TECH_ADMIN"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "SUSPENDED", "REVOKED"]
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["schoolId", "schoolName", "role", "status", "joinedAt"]
+    }
+  },
+  "firestore": {
+    "/pilotGrants/{grantId}": {
+      "schema": { "$ref": "#/entities/PilotGrant" },
+      "description": "Operator-seeded allowlist grants for creating a single pilot school."
+    },
+    "/schools/{schoolId}": {
+      "schema": { "$ref": "#/entities/School" },
+      "description": "Isolated school root document."
+    },
+    "/schools/{schoolId}/members/{uid}": {
+      "schema": { "$ref": "#/entities/SchoolMember" },
+      "description": "Authoritative per-school membership & role records."
+    },
+    "/schools/{schoolId}/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/SchoolInvite" },
+      "description": "Single-use email-bound staff invites."
+    },
+    "/schools/{schoolId}/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Append-only client operational activity logs."
+    },
+    "/users/{uid}/schoolLinks/{schoolId}": {
+      "schema": { "$ref": "#/entities/UserSchoolLink" },
+      "description": "User's personal school discovery links."
+    }
+  }
+}

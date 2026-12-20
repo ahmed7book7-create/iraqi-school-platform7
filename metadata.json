@@ -1,0 +1,6 @@
+{
+  "name": "منصة المدرسة",
+  "description": "تطبيق Android أصلي لإدارة المدارس العراقية متعدد المدارس باستخدام Kotlin وJetpack Compose وFirebase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,45 @@
+*.iml
+.gradle
+.kotlin
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+.env
+.android-preview/
+
+# Signing keys & keystores (never commit)
+debug.keystore
+debug.keystore.base64
+*.jks
+*.keystore
+*.p12
+*.pfx
+
+# Privileged credentials & admin keys (never commit)
+service-account*.json
+*firebase-adminsdk*.json
+credentials*.json
+*.pem
+
+# Firebase CLI & emulator ephemeral logs
+*-debug.log
+firestore-debug.log
+firebase-debug.log
+
+# Build artifacts
+*.apk
+*.aab
+app/release/
+
+# Optional: uncomment before pushing to a public GitHub repo if project binding should stay private
+# app/google-services.json

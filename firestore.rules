@@ -1,0 +1,363 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny catch-all — no unmapped collection or subcollection is accessible.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Core Helpers ---
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    function isValidId(id) {
+      return id is string &&
+             id.size() >= 1 &&
+             id.size() <= 128 &&
+             id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isVerifiedUser() {
+      return request.auth != null &&
+             request.auth.token.email is string &&
+             request.auth.token.email_verified == true;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() >= 5 &&
+             email.size() <= 254 &&
+             email == email.lower() &&
+             email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    // Strict server timestamp check per Rev 3.1 / Rev 3.2 security review.
+    function isExactServerTime(ts) {
+      return ts is timestamp && ts == request.time;
+    }
+
+    function schoolPath(schoolId) {
+      return /databases/$(database)/documents/schools/$(schoolId);
+    }
+
+    function memberPath(schoolId, uid) {
+      return /databases/$(database)/documents/schools/$(schoolId)/members/$(uid);
+    }
+
+    function grantPath(grantId) {
+      return /databases/$(database)/documents/pilotGrants/$(grantId);
+    }
+
+    function invitePath(schoolId, inviteId) {
+      return /databases/$(database)/documents/schools/$(schoolId)/invites/$(inviteId);
+    }
+
+    function isActiveMember(schoolId) {
+      return isVerifiedUser() &&
+             exists(memberPath(schoolId, request.auth.uid)) &&
+             get(memberPath(schoolId, request.auth.uid)).data.status == 'ACTIVE';
+    }
+
+    function memberRole(schoolId) {
+      return get(memberPath(schoolId, request.auth.uid)).data.role;
+    }
+
+    // --- Schema Validators ---
+    function isValidPilotGrant(data) {
+      return data.keys().hasAll(['allowedEmail', 'status']) &&
+             data.keys().hasOnly(['allowedEmail', 'status', 'issuedNote', 'expiresAt', 'usedByUid', 'usedSchoolId', 'usedAt']) &&
+             isValidEmail(data.allowedEmail) &&
+             data.status in ['AVAILABLE', 'USED', 'REVOKED'] &&
+             (!('issuedNote' in data) || (data.issuedNote is string && data.issuedNote.size() <= 200)) &&
+             (!('expiresAt' in data) || data.expiresAt is timestamp) &&
+             (!('usedByUid' in data) || (data.usedByUid is string && data.usedByUid.size() <= 128)) &&
+             (!('usedSchoolId' in data) || isValidId(data.usedSchoolId)) &&
+             (!('usedAt' in data) || data.usedAt is timestamp);
+    }
+
+    function isValidSchool(data) {
+      return data.keys().hasAll(['name', 'governorate', 'status', 'ownerUid', 'grantId', 'allowTechAdminInvites', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['name', 'governorate', 'district', 'stageType', 'status', 'ownerUid', 'grantId', 'allowTechAdminInvites', 'createdAt', 'updatedAt']) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+             data.governorate is string && data.governorate.size() >= 2 && data.governorate.size() <= 60 &&
+             (!('district' in data) || (data.district is string && data.district.size() <= 60)) &&
+             (!('stageType' in data) || data.stageType in ['PRIMARY', 'INTERMEDIATE', 'PREPARATORY', 'MIXED']) &&
+             data.status in ['PILOT_ACTIVE', 'SUSPENDED', 'ARCHIVED'] &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidId(data.grantId) &&
+             data.allowTechAdminInvites is bool &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['role', 'status', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['role', 'status', 'displayName', 'email', 'inviteId', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+             data.role in ['PRINCIPAL', 'VICE_PRINCIPAL', 'TEACHER', 'ADMIN_STAFF', 'ACCOUNTANT', 'TECH_ADMIN'] &&
+             data.status in ['ACTIVE', 'SUSPENDED', 'REVOKED'] &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             isValidEmail(data.email) &&
+             (!('inviteId' in data) || isValidId(data.inviteId)) &&
+             (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidInvite(data) {
+      return data.keys().hasAll(['targetEmail', 'role', 'status', 'maxUses', 'createdByUid', 'createdAt', 'expiresAt']) &&
+             data.keys().hasOnly(['targetEmail', 'role', 'status', 'maxUses', 'createdByUid', 'createdAt', 'expiresAt', 'consumedByUid', 'consumedAt', 'revokedByUid', 'revokedAt']) &&
+             isValidEmail(data.targetEmail) &&
+             data.role in ['VICE_PRINCIPAL', 'TEACHER', 'ADMIN_STAFF', 'ACCOUNTANT', 'TECH_ADMIN'] &&
+             data.status in ['PENDING', 'CONSUMED', 'REVOKED'] &&
+             data.maxUses == 1 &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             data.createdAt is timestamp &&
+             data.expiresAt is timestamp &&
+             (!('consumedByUid' in data) || (data.consumedByUid is string && data.consumedByUid.size() >= 1 && data.consumedByUid.size() <= 128)) &&
+             (!('consumedAt' in data) || data.consumedAt is timestamp) &&
+             (!('revokedByUid' in data) || (data.revokedByUid is string && data.revokedByUid.size() >= 1 && data.revokedByUid.size() <= 128)) &&
+             (!('revokedAt' in data) || data.revokedAt is timestamp);
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorRole', 'action', 'operationId', 'entityType', 'entityId', 'source', 'createdAt']) &&
+             data.keys().hasOnly(['actorUid', 'actorRole', 'action', 'operationId', 'entityType', 'entityId', 'summary', 'source', 'createdAt']) &&
+             data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.actorRole in ['PRINCIPAL', 'VICE_PRINCIPAL', 'TEACHER', 'ADMIN_STAFF', 'ACCOUNTANT', 'TECH_ADMIN'] &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+             data.operationId is string && data.operationId.size() >= 4 && data.operationId.size() <= 128 &&
+             data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 60 &&
+             isValidId(data.entityId) &&
+             (!('summary' in data) || (data.summary is string && data.summary.size() <= 300)) &&
+             data.source == 'CLIENT_APP' &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidSchoolLink(data) {
+      return data.keys().hasAll(['schoolId', 'schoolName', 'role', 'status', 'joinedAt']) &&
+             data.keys().hasOnly(['schoolId', 'schoolName', 'role', 'status', 'joinedAt']) &&
+             isValidId(data.schoolId) &&
+             data.schoolName is string && data.schoolName.size() >= 2 && data.schoolName.size() <= 120 &&
+             data.role in ['PRINCIPAL', 'VICE_PRINCIPAL', 'TEACHER', 'ADMIN_STAFF', 'ACCOUNTANT', 'TECH_ADMIN'] &&
+             data.status in ['ACTIVE', 'SUSPENDED', 'REVOKED'] &&
+             data.joinedAt is timestamp;
+    }
+
+    // --- 1. Pilot Grants (seeded exclusively outside the client app) ---
+    match /pilotGrants/{grantId} {
+      allow get: if isVerifiedUser() &&
+                    isValidId(grantId) &&
+                    resource != null &&
+                    resource.data.allowedEmail == userEmailLower();
+      allow list, create, delete: if false;
+
+      allow update: if isVerifiedUser() &&
+                       isValidId(grantId) &&
+                       isValidPilotGrant(incoming()) &&
+                       existing().status == 'AVAILABLE' &&
+                       existing().allowedEmail == userEmailLower() &&
+                       (!('expiresAt' in existing()) || existing().expiresAt > request.time) &&
+                       incoming().status == 'USED' &&
+                       incoming().allowedEmail == existing().allowedEmail &&
+                       incoming().usedByUid == request.auth.uid &&
+                       isExactServerTime(incoming().usedAt) &&
+                       isValidId(incoming().usedSchoolId) &&
+                       // Atomic cross-binding to the newly created school and founding PRINCIPAL member
+                       !exists(schoolPath(incoming().usedSchoolId)) &&
+                       existsAfter(schoolPath(incoming().usedSchoolId)) &&
+                       getAfter(schoolPath(incoming().usedSchoolId)).data.grantId == grantId &&
+                       getAfter(schoolPath(incoming().usedSchoolId)).data.ownerUid == request.auth.uid &&
+                       !exists(memberPath(incoming().usedSchoolId, request.auth.uid)) &&
+                       existsAfter(memberPath(incoming().usedSchoolId, request.auth.uid)) &&
+                       getAfter(memberPath(incoming().usedSchoolId, request.auth.uid)).data.role == 'PRINCIPAL' &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'usedByUid', 'usedSchoolId', 'usedAt']);
+    }
+
+    // --- 2. Isolated School Tenants ---
+    match /schools/{schoolId} {
+      allow get: if isValidId(schoolId) && isActiveMember(schoolId);
+      allow list, delete: if false;
+
+      allow create: if isVerifiedUser() &&
+                       isValidId(schoolId) &&
+                       isValidSchool(incoming()) &&
+                       incoming().status == 'PILOT_ACTIVE' &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().allowTechAdminInvites == false &&
+                       isExactServerTime(incoming().createdAt) &&
+                       isExactServerTime(incoming().updatedAt) &&
+                       exists(grantPath(incoming().grantId)) &&
+                       get(grantPath(incoming().grantId)).data.status == 'AVAILABLE' &&
+                       get(grantPath(incoming().grantId)).data.allowedEmail == userEmailLower() &&
+                       (!('expiresAt' in get(grantPath(incoming().grantId)).data) ||
+                        get(grantPath(incoming().grantId)).data.expiresAt > request.time) &&
+                       getAfter(grantPath(incoming().grantId)).data.status == 'USED' &&
+                       getAfter(grantPath(incoming().grantId)).data.usedSchoolId == schoolId &&
+                       getAfter(grantPath(incoming().grantId)).data.usedByUid == request.auth.uid &&
+                       existsAfter(memberPath(schoolId, request.auth.uid)) &&
+                       getAfter(memberPath(schoolId, request.auth.uid)).data.role == 'PRINCIPAL' &&
+                       getAfter(memberPath(schoolId, request.auth.uid)).data.status == 'ACTIVE';
+
+      allow update: if isValidId(schoolId) &&
+                       isValidSchool(incoming()) &&
+                       isActiveMember(schoolId) &&
+                       memberRole(schoolId) == 'PRINCIPAL' &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().grantId == existing().grantId &&
+                       incoming().status == existing().status &&
+                       incoming().createdAt == existing().createdAt &&
+                       isExactServerTime(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'governorate', 'district', 'stageType', 'allowTechAdminInvites', 'updatedAt']);
+
+      // --- 2.1 Memberships (Authoritative RBAC source of truth) ---
+      match /members/{uid} {
+        allow get: if isValidId(schoolId) && isValidId(uid) && isActiveMember(schoolId);
+        allow list: if isValidId(schoolId) && isActiveMember(schoolId);
+        allow delete: if false; // Prevents revoked users from re-joining via a new invite.
+
+        allow create: if isVerifiedUser() &&
+                         isValidId(schoolId) && isValidId(uid) &&
+                         uid == request.auth.uid &&
+                         !exists(memberPath(schoolId, uid)) &&
+                         isValidMember(incoming()) &&
+                         incoming().status == 'ACTIVE' &&
+                         incoming().email == userEmailLower() &&
+                         !('updatedByUid' in incoming()) &&
+                         isExactServerTime(incoming().createdAt) &&
+                         isExactServerTime(incoming().updatedAt) && (
+                           // Branch A: Founding PRINCIPAL consuming a Pilot Grant
+                           (!('inviteId' in incoming()) &&
+                            incoming().role == 'PRINCIPAL' &&
+                            !exists(schoolPath(schoolId)) &&
+                            existsAfter(schoolPath(schoolId)) &&
+                            getAfter(schoolPath(schoolId)).data.ownerUid == request.auth.uid &&
+                            get(grantPath(getAfter(schoolPath(schoolId)).data.grantId)).data.status == 'AVAILABLE' &&
+                            getAfter(grantPath(getAfter(schoolPath(schoolId)).data.grantId)).data.status == 'USED' &&
+                            getAfter(grantPath(getAfter(schoolPath(schoolId)).data.grantId)).data.usedSchoolId == schoolId &&
+                            getAfter(grantPath(getAfter(schoolPath(schoolId)).data.grantId)).data.usedByUid == request.auth.uid) ||
+                           // Branch B: Staff joining via single-use email-bound invite
+                           ('inviteId' in incoming() &&
+                            exists(invitePath(schoolId, incoming().inviteId)) &&
+                            get(invitePath(schoolId, incoming().inviteId)).data.status == 'PENDING' &&
+                            get(invitePath(schoolId, incoming().inviteId)).data.expiresAt > request.time &&
+                            get(invitePath(schoolId, incoming().inviteId)).data.targetEmail == userEmailLower() &&
+                            incoming().role == get(invitePath(schoolId, incoming().inviteId)).data.role &&
+                            incoming().role != 'PRINCIPAL' &&
+                            getAfter(invitePath(schoolId, incoming().inviteId)).data.status == 'CONSUMED' &&
+                            getAfter(invitePath(schoolId, incoming().inviteId)).data.consumedByUid == request.auth.uid)
+                         );
+
+        allow update: if isValidId(schoolId) && isValidId(uid) &&
+                         isValidMember(incoming()) &&
+                         isActiveMember(schoolId) &&
+                         memberRole(schoolId) == 'PRINCIPAL' &&
+                         uid != request.auth.uid &&
+                         incoming().email == existing().email &&
+                         incoming().displayName == existing().displayName &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().role != 'PRINCIPAL' &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         isExactServerTime(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'updatedByUid', 'updatedAt']);
+      }
+
+      // --- 2.2 Invitations (single-use, email-bound, max 14 days) ---
+      match /invites/{inviteId} {
+        allow get: if isValidId(schoolId) && isValidId(inviteId) && isVerifiedUser() &&
+                      resource != null && (
+                        (resource.data.targetEmail == userEmailLower() && resource.data.status == 'PENDING') ||
+                        (isActiveMember(schoolId) && memberRole(schoolId) in ['PRINCIPAL', 'VICE_PRINCIPAL', 'TECH_ADMIN'])
+                      );
+        allow list: if isValidId(schoolId) && isActiveMember(schoolId) &&
+                       memberRole(schoolId) in ['PRINCIPAL', 'VICE_PRINCIPAL', 'TECH_ADMIN'];
+        allow delete: if false;
+
+        allow create: if isValidId(schoolId) && isValidId(inviteId) &&
+                         isValidInvite(incoming()) &&
+                         isActiveMember(schoolId) &&
+                         incoming().status == 'PENDING' &&
+                         incoming().createdByUid == request.auth.uid &&
+                         !('consumedByUid' in incoming()) &&
+                         !('consumedAt' in incoming()) &&
+                         !('revokedByUid' in incoming()) &&
+                         !('revokedAt' in incoming()) &&
+                         isExactServerTime(incoming().createdAt) &&
+                         incoming().expiresAt > request.time &&
+                         incoming().expiresAt <= request.time + duration.value(14, 'd') && (
+                           memberRole(schoolId) == 'PRINCIPAL' ||
+                           (memberRole(schoolId) == 'VICE_PRINCIPAL' && incoming().role == 'TEACHER') ||
+                           (memberRole(schoolId) == 'TECH_ADMIN' &&
+                            get(schoolPath(schoolId)).data.allowTechAdminInvites == true &&
+                            incoming().role in ['TEACHER', 'ADMIN_STAFF'])
+                         );
+
+        allow update: if isValidId(schoolId) && isValidId(inviteId) &&
+                         isValidInvite(incoming()) &&
+                         isVerifiedUser() &&
+                         existing().status == 'PENDING' && (
+                           // Action 1: Redeem invite atomically with member creation
+                           (existing().expiresAt > request.time &&
+                            existing().targetEmail == userEmailLower() &&
+                            incoming().status == 'CONSUMED' &&
+                            incoming().consumedByUid == request.auth.uid &&
+                            isExactServerTime(incoming().consumedAt) &&
+                            !exists(memberPath(schoolId, request.auth.uid)) &&
+                            existsAfter(memberPath(schoolId, request.auth.uid)) &&
+                            getAfter(memberPath(schoolId, request.auth.uid)).data.inviteId == inviteId &&
+                            getAfter(memberPath(schoolId, request.auth.uid)).data.role == existing().role &&
+                            getAfter(memberPath(schoolId, request.auth.uid)).data.email == userEmailLower() &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'consumedByUid', 'consumedAt'])) ||
+                           // Action 2: Revoke pending invite
+                           (isActiveMember(schoolId) &&
+                            (memberRole(schoolId) == 'PRINCIPAL' ||
+                             (existing().createdByUid == request.auth.uid &&
+                              memberRole(schoolId) in ['VICE_PRINCIPAL', 'TECH_ADMIN'])) &&
+                            incoming().status == 'REVOKED' &&
+                            incoming().revokedByUid == request.auth.uid &&
+                            isExactServerTime(incoming().revokedAt) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revokedByUid', 'revokedAt']))
+                         );
+      }
+
+      // --- 2.3 Activity Logs (append-only client operational records — NOT forensic logs) ---
+      match /activityLogs/{logId} {
+        allow get, list: if isValidId(schoolId) && isActiveMember(schoolId) &&
+                            memberRole(schoolId) in ['PRINCIPAL', 'TECH_ADMIN'];
+        allow update, delete: if false;
+
+        allow create: if isValidId(schoolId) && isValidId(logId) &&
+                         isValidActivityLog(incoming()) &&
+                         isVerifiedUser() &&
+                         incoming().actorUid == request.auth.uid &&
+                         isExactServerTime(incoming().createdAt) && (
+                           (isActiveMember(schoolId) && incoming().actorRole == memberRole(schoolId)) ||
+                           (!exists(memberPath(schoolId, request.auth.uid)) &&
+                            existsAfter(memberPath(schoolId, request.auth.uid)) &&
+                            incoming().actorRole == getAfter(memberPath(schoolId, request.auth.uid)).data.role)
+                         );
+      }
+    }
+
+    // --- 3. User School Discovery Links (discovery index only; grants NO school authority) ---
+    match /users/{uid}/schoolLinks/{schoolId} {
+      allow get, list: if isVerifiedUser() && request.auth.uid == uid;
+      allow update, delete: if false;
+
+      allow create: if isVerifiedUser() &&
+                       request.auth.uid == uid &&
+                       isValidId(schoolId) &&
+                       isValidSchoolLink(incoming()) &&
+                       incoming().schoolId == schoolId &&
+                       existsAfter(schoolPath(schoolId)) &&
+                       incoming().schoolName == getAfter(schoolPath(schoolId)).data.name &&
+                       existsAfter(memberPath(schoolId, uid)) &&
+                       incoming().role == getAfter(memberPath(schoolId, uid)).data.role &&
+                       incoming().status == getAfter(memberPath(schoolId, uid)).data.status &&
+                       isExactServerTime(incoming().joinedAt);
+    }
+  }
+}

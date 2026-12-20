@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">منصة المدرسة</string>
+    <string name="welcome_subtitle">بيئة إدارة مدرسية موحّدة وآمنة للنسخة التجريبية في العراق</string>
+    <string name="welcome_pilot_notice">الدخول متاح عبر حساب Google موثّق فقط. إنشاء المدرسة يتطلب تصريح Pilot Grant مُعتمداً مسبقاً على الخادم.</string>
+    <string name="sign_in_with_google">تسجيل الدخول بحساب Google</string>
+    <string name="signing_in">جارٍ التحقق من حساب Google…</string>
+    <string name="auth_cancelled">تم إلغاء عملية تسجيل الدخول.</string>
+    <string name="auth_unverified_email">هذا الحساب لا يملك بريداً إلكترونياً موثّقاً. يرجى توثيق البريد ثم المحاولة مجدداً.</string>
+    <string name="auth_no_activity">تعذّر فتح نافذة تسجيل الدخول في السياق الحالي.</string>
+    <string name="shared_device_badge">وضع الجهاز المشترك: مفعّل افتراضياً (بدون حفظ محلي للمسودات)</string>
+    <string name="school_selector_title">اختيار المدرسة</string>
+    <string name="school_selector_subtitle">قائمة المدارس فهرس استدلالي فقط؛ يتم التحقق من العضوية والصلاحية من الخادم عند كل دخول.</string>
+    <string name="school_selector_empty">لا توجد مدارس مرتبطة بحسابك حتى الآن. يمكنك إنشاء مدرسة بتصريح مسبق أو قبول دعوة رسمية.</string>
+    <string name="action_refresh">تحديث</string>
+    <string name="action_sign_out">تسجيل الخروج</string>
+    <string name="action_create_school">إنشاء مدرسة بتصريح</string>
+    <string name="action_accept_invite">قبول دعوة مدرسة</string>
+    <string name="action_verify_school_id">التحقق من معرّف مدرسة مباشرةً</string>
+    <string name="create_school_title">إنشاء مدرسة تجريبية</string>
+    <string name="create_school_step_grant">الخطوة 1: التحقق من تصريح Pilot Grant</string>
+    <string name="create_school_step_details">الخطوة 2: بيانات المدرسة</string>
+    <string name="accept_invite_title">قبول دعوة انضمام</string>
+    <string name="manage_invites_title">إدارة الدعوات</string>
+    <string name="session_recovery_title">استعادة أمان الجلسة</string>
+    <string name="session_recovery_message">تم رصد عملية مسح جلسة غير مكتملة من جلسة سابقة. لحماية البيانات، يجب إتمام المسح قبل تسجيل الدخول مجدداً.</string>
+    <string name="session_recovery_action">إتمام المسح الآمن الآن</string>
+    <string name="home_scope_notice">هذه الشاشة ضمن المرحلة P1.5 وتعرض البوابات المسموح بها لدورك فقط. الأقسام العشرة التفصيلية ستُبنى في مراحل لاحقة.</string>
+    <string name="cd_welcome_hero">رسم معماري تجريدي يمثل أقواساً مستوحاة من العمارة التعليمية العراقية</string>
+    <string name="cd_back">رجوع</string>
+    <string name="cd_refresh">تحديث من الخادم</string>
+    <string name="cd_sign_out">تسجيل الخروج الآمن</string>
+</resources>
