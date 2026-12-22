@@ -241,7 +241,7 @@ class AnalyticsDataQualityRepository(
       // 3. Students (strictly omitted for TECH_ADMIN)
       val studentMetrics = if (allowStudents) {
         acad.students.forEach { tally(it.isDemoData) }
-        val activeStudents = acad.students.filter { !it.isArchived }
+        val activeStudents = acad.students.filter { !it.isArchived && it.enrollmentStatus == "ACTIVE" }
         val sectionCounts = activeStudents.groupingBy { it.sectionId }.eachCount()
         val overCap = activeSections.count { (sectionCounts[it.id] ?: 0) > it.capacity }
         val missingGuardianPhone = activeStudents.count { it.guardianPhone.isBlank() }

@@ -12,6 +12,7 @@ import com.iraqischool.platform.local.data.seed.IraqiDemoSchoolSeeder
 import com.iraqischool.platform.local.model.LocalAcademicYear
 import com.iraqischool.platform.local.model.LocalAccessDecision
 import com.iraqischool.platform.local.model.LocalAuditEntry
+import com.iraqischool.platform.local.model.LocalDateValidator
 import com.iraqischool.platform.local.model.LocalRoleProfile
 import com.iraqischool.platform.local.model.LocalSchoolInfo
 import com.iraqischool.platform.local.model.LocalSeedStatus
@@ -162,8 +163,13 @@ class LocalSchoolFoundationRepository(
     if (!ACADEMIC_YEAR_REGEX.matches(cleanLabel)) {
       return LocalRepositoryResult.ValidationError("صيغة العام الدراسي يجب أن تكون مثل: 2026-2027")
     }
-    if (startDateIso.isBlank() || endDateIso.isBlank()) {
-      return LocalRepositoryResult.ValidationError("يرجى تحديد تاريخَي البداية والنهاية.")
+    val cleanStart = startDateIso.trim()
+    val cleanEnd = endDateIso.trim()
+    if (!LocalDateValidator.isValidIsoDate(cleanStart) || !LocalDateValidator.isValidIsoDate(cleanEnd)) {
+      return LocalRepositoryResult.ValidationError("يرجى تحديد تاريخَي البداية والنهاية بصيغة صالحة (YYYY-MM-DD).")
+    }
+    if (cleanStart >= cleanEnd) {
+      return LocalRepositoryResult.ValidationError("تاريخ نهاية العام الدراسي يجب أن يكون بعد تاريخ البداية.")
     }
 
     val now = nowEpochMsProvider()
@@ -171,8 +177,8 @@ class LocalSchoolFoundationRepository(
       id = "year_${idGenerator()}",
       schoolId = schoolId,
       label = cleanLabel,
-      startDateIso = startDateIso.trim(),
-      endDateIso = endDateIso.trim(),
+      startDateIso = cleanStart,
+      endDateIso = cleanEnd,
       isCurrent = false,
       isArchived = false,
       createdAtEpochMs = now,

@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -65,7 +66,7 @@ class AnalyticsDataQualityViewModel(
       ) { school, session -> school to session }
         .flatMapLatest { (school, session) ->
           analyticsRepository.observeAnalytics(school.id, session.activeRole)
-            .combine(sessionManager.sessionFlow) { res, latestSession -> res to latestSession.activeRole }
+            .map { res -> res to session.activeRole }
         }
         .collect { (res, role) ->
           when (res) {
