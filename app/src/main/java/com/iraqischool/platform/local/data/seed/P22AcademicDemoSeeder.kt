@@ -1,0 +1,182 @@
+package com.iraqischool.platform.local.data.seed
+
+import com.iraqischool.platform.core.model.SchoolRole
+import com.iraqischool.platform.core.model.SchoolStageType
+import com.iraqischool.platform.local.data.db.LocalAuditLogEntity
+import com.iraqischool.platform.local.data.db.LocalGradeLevelEntity
+import com.iraqischool.platform.local.data.db.LocalSectionEntity
+import com.iraqischool.platform.local.data.db.LocalSeedMetadataEntity
+import com.iraqischool.platform.local.data.db.LocalStudentEntity
+import com.iraqischool.platform.local.data.db.LocalSubjectEntity
+import com.iraqischool.platform.local.data.db.LocalTeacherAssignmentEntity
+import com.iraqischool.platform.local.data.db.LocalTeacherEntity
+import com.iraqischool.platform.local.data.db.P22SeedDao
+import com.iraqischool.platform.local.model.StudentEnrollmentStatus
+import com.iraqischool.platform.local.model.StudentGender
+import com.iraqischool.platform.local.model.TeacherEmploymentStatus
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Idempotent P2.2 demo data seeder populating purely synthetic, interconnected Iraqi school data:
+ * - 4 grade levels
+ * - 6 sections
+ * - 5 subjects
+ * - 4 synthetic teachers
+ * - 6 teacher-section-subject assignments
+ * - 8 synthetic students distributed across sections
+ *
+ * Uses its own seed key inside `local_seed_metadata` so existing P2.1 v1 databases migrated to v2
+ * are seeded exactly once without duplicating rows or overwriting user edits.
+ */
+class P22AcademicDemoSeeder(
+  private val seedDao: P22SeedDao,
+  private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
+) {
+  private val mutex = Mutex()
+
+  suspend fun ensureSeeded(schoolId: String): Boolean = mutex.withLock {
+    val yearId = seedDao.findCurrentAcademicYearId(schoolId) ?: return@withLock false
+    val now = nowEpochMsProvider()
+
+    val grades = listOf(
+      LocalGradeLevelEntity("grade_demo_p1", schoolId, "الأول الابتدائي", SchoolStageType.PRIMARY.name, 1, false, now, now),
+      LocalGradeLevelEntity("grade_demo_p6", schoolId, "السادس الابتدائي", SchoolStageType.PRIMARY.name, 2, false, now, now),
+      LocalGradeLevelEntity("grade_demo_i1", schoolId, "الأول المتوسط", SchoolStageType.INTERMEDIATE.name, 3, false, now, now),
+      LocalGradeLevelEntity("grade_demo_s4", schoolId, "الرابع العلمي", SchoolStageType.PREPARATORY.name, 4, false, now, now),
+    )
+
+    val sections = listOf(
+      LocalSectionEntity("sec_demo_p1_a", schoolId, yearId, "grade_demo_p1", "أ", 32, "قاعة 101", false, now, now),
+      LocalSectionEntity("sec_demo_p1_b", schoolId, yearId, "grade_demo_p1", "ب", 32, "قاعة 102", false, now, now),
+      LocalSectionEntity("sec_demo_p6_a", schoolId, yearId, "grade_demo_p6", "أ", 30, "قاعة 108", false, now, now),
+      LocalSectionEntity("sec_demo_i1_a", schoolId, yearId, "grade_demo_i1", "أ", 34, "قاعة 201", false, now, now),
+      LocalSectionEntity("sec_demo_i1_b", schoolId, yearId, "grade_demo_i1", "ب", 34, "قاعة 202", false, now, now),
+      LocalSectionEntity("sec_demo_s4_a", schoolId, yearId, "grade_demo_s4", "أ", 28, "مختبر 301", false, now, now),
+    )
+
+    val subjects = listOf(
+      LocalSubjectEntity("subj_demo_math", schoolId, "الرياضيات", "MATH", 5, false, now, now),
+      LocalSubjectEntity("subj_demo_arab", schoolId, "اللغة العربية", "ARAB", 5, false, now, now),
+      LocalSubjectEntity("subj_demo_eng", schoolId, "اللغة الإنكليزية", "ENG", 4, false, now, now),
+      LocalSubjectEntity("subj_demo_sci", schoolId, "العلوم العامة", "SCI", 4, false, now, now),
+      LocalSubjectEntity("subj_demo_isl", schoolId, "التربية الإسلامية", "ISL", 2, false, now, now),
+    )
+
+    val teachers = listOf(
+      LocalTeacherEntity(
+        id = "tchr_demo_01",
+        schoolId = schoolId,
+        employeeCode = "TCH-DEMO-01",
+        fullName = "أ. علي الحسيني (تجريبي)",
+        specialization = "رياضيات",
+        phone = "07700000001",
+        email = "math.demo@example.invalid",
+        hireDateIso = "2019-10-01",
+        employmentStatus = TeacherEmploymentStatus.ACTIVE.name,
+        isArchived = false,
+        isDemoData = true,
+        createdAtEpochMs = now,
+        updatedAtEpochMs = now,
+      ),
+      LocalTeacherEntity(
+        id = "tchr_demo_02",
+        schoolId = schoolId,
+        employeeCode = "TCH-DEMO-02",
+        fullName = "أ. زينب التميمي (تجريبي)",
+        specialization = "اللغة العربية",
+        phone = "07700000002",
+        email = "arabic.demo@example.invalid",
+        hireDateIso = "2020-09-15",
+        employmentStatus = TeacherEmploymentStatus.ACTIVE.name,
+        isArchived = false,
+        isDemoData = true,
+        createdAtEpochMs = now,
+        updatedAtEpochMs = now,
+      ),
+      LocalTeacherEntity(
+        id = "tchr_demo_03",
+        schoolId = schoolId,
+        employeeCode = "TCH-DEMO-03",
+        fullName = "أ. محمد الدليمي (تجريبي)",
+        specialization = "اللغة الإنكليزية",
+        phone = "07700000003",
+        email = "english.demo@example.invalid",
+        hireDateIso = "2021-10-10",
+        employmentStatus = TeacherEmploymentStatus.ON_LEAVE.name,
+        isArchived = false,
+        isDemoData = true,
+        createdAtEpochMs = now,
+        updatedAtEpochMs = now,
+      ),
+      LocalTeacherEntity(
+        id = "tchr_demo_04",
+        schoolId = schoolId,
+        employeeCode = "TCH-DEMO-04",
+        fullName = "أ. مريم الكناني (تجريبي)",
+        specialization = "علوم",
+        phone = "07700000004",
+        email = "science.demo@example.invalid",
+        hireDateIso = "2018-09-01",
+        employmentStatus = TeacherEmploymentStatus.ACTIVE.name,
+        isArchived = false,
+        isDemoData = true,
+        createdAtEpochMs = now,
+        updatedAtEpochMs = now,
+      ),
+    )
+
+    val assignments = listOf(
+      LocalTeacherAssignmentEntity("asg_demo_01", schoolId, yearId, "tchr_demo_01", "sec_demo_i1_a", "subj_demo_math", 5, now),
+      LocalTeacherAssignmentEntity("asg_demo_02", schoolId, yearId, "tchr_demo_01", "sec_demo_s4_a", "subj_demo_math", 5, now),
+      LocalTeacherAssignmentEntity("asg_demo_03", schoolId, yearId, "tchr_demo_02", "sec_demo_p1_a", "subj_demo_arab", 5, now),
+      LocalTeacherAssignmentEntity("asg_demo_04", schoolId, yearId, "tchr_demo_02", "sec_demo_p6_a", "subj_demo_arab", 5, now),
+      LocalTeacherAssignmentEntity("asg_demo_05", schoolId, yearId, "tchr_demo_03", "sec_demo_i1_b", "subj_demo_eng", 4, now),
+      LocalTeacherAssignmentEntity("asg_demo_06", schoolId, yearId, "tchr_demo_04", "sec_demo_i1_a", "subj_demo_sci", 4, now),
+    )
+
+    val students = listOf(
+      LocalStudentEntity("std_demo_01", schoolId, yearId, "grade_demo_p1", "sec_demo_p1_a", "STD-DEMO-101", "يوسف أحمد (تجريبي)", StudentGender.MALE.name, "2019-03-12", "أحمد كريم", "07800000101", "المنصور - محلة 601", StudentEnrollmentStatus.ACTIVE.name, "سجل تجريبي", false, true, now, now),
+      LocalStudentEntity("std_demo_02", schoolId, yearId, "grade_demo_p1", "sec_demo_p1_a", "STD-DEMO-102", "فاطمة حسين (تجريبي)", StudentGender.FEMALE.name, "2019-05-20", "حسين جاسم", "07800000102", "اليرموك - محلة 612", StudentEnrollmentStatus.ACTIVE.name, "", false, true, now, now),
+      LocalStudentEntity("std_demo_03", schoolId, yearId, "grade_demo_p1", "sec_demo_p1_b", "STD-DEMO-103", "عباس سعد (تجريبي)", StudentGender.MALE.name, "2019-01-09", "سعد علي", "07800000103", "البياع - محلة 817", StudentEnrollmentStatus.ACTIVE.name, "", false, true, now, now),
+      LocalStudentEntity("std_demo_04", schoolId, yearId, "grade_demo_p6", "sec_demo_p6_a", "STD-DEMO-104", "رقية مصطفى (تجريبي)", StudentGender.FEMALE.name, "2014-07-18", "مصطفى رضا", "07800000104", "الدورة - محلة 824", StudentEnrollmentStatus.ACTIVE.name, "", false, true, now, now),
+      LocalStudentEntity("std_demo_05", schoolId, yearId, "grade_demo_i1", "sec_demo_i1_a", "STD-DEMO-105", "حيدر قاسم (تجريبي)", StudentGender.MALE.name, "2013-02-14", "قاسم نوري", "07800000105", "حي الجامعة - محلة 632", StudentEnrollmentStatus.ACTIVE.name, "", false, true, now, now),
+      LocalStudentEntity("std_demo_06", schoolId, yearId, "grade_demo_i1", "sec_demo_i1_a", "STD-DEMO-106", "نور الهدى طارق (تجريبي)", StudentGender.FEMALE.name, "2013-11-03", "طارق صالح", "07800000106", "حي الخضراء - محلة 636", StudentEnrollmentStatus.ACTIVE.name, "", false, true, now, now),
+      LocalStudentEntity("std_demo_07", schoolId, yearId, "grade_demo_i1", "sec_demo_i1_b", "STD-DEMO-107", "كرار وليد (تجريبي)", StudentGender.MALE.name, "2013-08-25", "وليد هاشم", "07800000107", "السيدية - محلة 823", StudentEnrollmentStatus.TRANSFERRED.name, "نقل تجريبي بين الشعب", false, true, now, now),
+      LocalStudentEntity("std_demo_08", schoolId, yearId, "grade_demo_s4", "sec_demo_s4_a", "STD-DEMO-108", "سارة عمار (تجريبي)", StudentGender.FEMALE.name, "2010-04-30", "عمار فيصل", "07800000108", "الكرادة - محلة 901", StudentEnrollmentStatus.ACTIVE.name, "", false, true, now, now),
+    )
+
+    val seedMeta = LocalSeedMetadataEntity(
+      seedKey = SEED_KEY_P22_V1,
+      schoolId = schoolId,
+      seedRevision = 1,
+      seededAtEpochMs = now,
+    )
+    val audit = LocalAuditLogEntity(
+      id = "audit_seed_p22_v1",
+      schoolId = schoolId,
+      actorProfileId = IraqiDemoSchoolSeeder.PRINCIPAL_PROFILE_ID,
+      actorRole = SchoolRole.PRINCIPAL.name,
+      module = "P22_FOUNDATION",
+      action = "SEED_ACADEMIC_STRUCTURE",
+      allowed = true,
+      summaryAr = "تمت تهيئة بيانات تجريبية اصطناعية لمرة واحدة: 4 صفوف، 6 شعب، 5 مواد، 4 معلمين، 6 إسنادات، و8 طلاب.",
+      createdAtEpochMs = now,
+    )
+
+    seedDao.seedP22AcademicDataIfAbsent(
+      seedMeta = seedMeta,
+      gradeLevels = grades,
+      sections = sections,
+      subjects = subjects,
+      teachers = teachers,
+      assignments = assignments,
+      students = students,
+      auditLog = audit,
+    )
+  }
+
+  companion object {
+    const val SEED_KEY_P22_V1 = "iraqi_demo_p22_academic_seed_v1"
+  }
+}
