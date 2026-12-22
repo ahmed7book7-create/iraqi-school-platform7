@@ -43,3 +43,6 @@ app/release/
 
 # Optional: uncomment before pushing to a public GitHub repo if project binding should stay private
 # app/google-services.json
+
+# Temporary local Base64 export (never commit)
+google-services.json.base64
