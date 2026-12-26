@@ -86,7 +86,46 @@ interface DigitalOfficeDao {
     deleteWorkflowLogsForDocument(schoolId, documentId)
     deleteDocument(schoolId, documentId)
   }
+
+  @Transaction
+  suspend fun deleteDraftIfEligibleAtomically(
+    schoolId: String,
+    documentId: String,
+    draftStatusName: String,
+  ): DraftDeleteResult {
+    val existing = getDocumentById(schoolId, documentId)
+      ?: return DraftDeleteResult(DraftDeleteOutcome.NOT_FOUND)
+    if (existing.status != draftStatusName) {
+      return DraftDeleteResult(DraftDeleteOutcome.NOT_DRAFT, referenceNumber = existing.referenceNumber)
+    }
+    if (countAttachmentsForDocument(schoolId, documentId) > 0) {
+      return DraftDeleteResult(DraftDeleteOutcome.HAS_ATTACHMENTS, referenceNumber = existing.referenceNumber)
+    }
+    val removedLogs = deleteWorkflowLogsForDocument(schoolId, documentId)
+    val removedDocs = deleteDocument(schoolId, documentId)
+    if (removedDocs == 0) {
+      return DraftDeleteResult(DraftDeleteOutcome.NOT_FOUND)
+    }
+    return DraftDeleteResult(
+      outcome = DraftDeleteOutcome.DELETED,
+      referenceNumber = existing.referenceNumber,
+      deletedWorkflowLogsCount = removedLogs,
+    )
+  }
 }
+
+enum class DraftDeleteOutcome {
+  DELETED,
+  NOT_FOUND,
+  NOT_DRAFT,
+  HAS_ATTACHMENTS,
+}
+
+data class DraftDeleteResult(
+  val outcome: DraftDeleteOutcome,
+  val referenceNumber: String = "",
+  val deletedWorkflowLogsCount: Int = 0,
+)
 
 @Dao
 interface P26SeedDao {

@@ -18,6 +18,8 @@ import com.iraqischool.platform.local.model.StudentModel
 import com.iraqischool.platform.local.model.SubjectModel
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.LocalAppContainer
+import com.iraqischool.platform.local.ui.launchSafeMutation
+import com.iraqischool.platform.local.ui.launchSafeObservation
 import com.iraqischool.platform.ui.FeedbackTone
 import com.iraqischool.platform.ui.UserFeedbackBanner
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -28,7 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class GradesExamsUiState(
   val isLoading: Boolean = true,
@@ -45,6 +47,7 @@ data class GradesExamsUiState(
   val deniedMessageAr: String? = null,
   val statusFilter: GradeWorkflowStatus? = null,
   val searchQuery: String = "",
+  val isSaving: Boolean = false,
   val banner: UserFeedbackBanner? = null,
 ) {
   val selectedExam: ExamModel?
@@ -72,11 +75,17 @@ class GradesExamsViewModel(
 
   private val _uiState = MutableStateFlow(GradesExamsUiState())
   val uiState: StateFlow<GradesExamsUiState> = _uiState.asStateFlow()
+  private val mutationGuard = AtomicBoolean(false)
 
   private val selectedExamIdFlow = MutableStateFlow<String?>(null)
 
   init {
-    viewModelScope.launch {
+    launchSafeObservation(
+      operation = "grades_exams_observe",
+      onError = { err ->
+        _uiState.update { it.copy(isLoading = false, banner = UserFeedbackBanner(err.userMessageAr, err.tone)) }
+      },
+    ) {
       combine(sessionManager.sessionFlow, selectedExamIdFlow) { session, examId ->
         session to examId
       }.flatMapLatest { (session, examId) ->
@@ -87,14 +96,14 @@ class GradesExamsViewModel(
           val gradesFlow = if (examId.isNullOrBlank()) {
             flowOf(LocalRepositoryResult.Success(emptyList()))
           } else {
-            gradesRepo.observeGradesForExam(schoolId, session.activeRole, examId)
+            gradesRepo.observeGradesForExam(schoolId, session.activeRole, examId, session.activeProfileId)
           }
           combine(
-            gradesRepo.observeExams(schoolId, session.activeRole),
+            gradesRepo.observeExams(schoolId, session.activeRole, session.activeProfileId),
             gradesFlow,
-            gradesRepo.observeStudentGradeSummaries(schoolId, session.activeRole),
-            schoolAdminRepo.observeSchoolAdminSnapshot(schoolId, session.activeRole),
-            studentRepo.observeStudents(schoolId, session.activeRole),
+            gradesRepo.observeStudentGradeSummaries(schoolId, session.activeRole, session.activeProfileId),
+            schoolAdminRepo.observeSchoolAdminSnapshot(schoolId, session.activeRole, session.activeProfileId),
+            studentRepo.observeStudents(schoolId, session.activeRole, session.activeProfileId),
           ) { examsRes, gradesRes, summariesRes, schoolRes, stdRes ->
             Payload(session, examId, examsRes, gradesRes, summariesRes, schoolRes, stdRes)
           }
@@ -158,100 +167,129 @@ class GradesExamsViewModel(
     dateIso: String,
     maxScore: Double,
     passingScore: Double,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation(
+    operation = "grades_create_exam",
+    successMessage = "تم إنشاء الامتحان بنجاح (بحالة مسودة).",
+    onSuccess = { onSuccess() },
+    onFailure = onFailure,
+  ) { state ->
+    gradesRepo.createExam(
+      schoolId = state.schoolId,
+      actorRole = state.activeRole,
+      actorProfileId = state.activeProfileId,
+      sectionId = sectionId,
+      subjectId = subjectId,
+      title = title,
+      examType = examType,
+      examDateIso = dateIso,
+      maxScore = maxScore,
+      passingScore = passingScore,
+    )
+  }
+
+  fun saveGrade(
+    examId: String,
+    studentId: String,
+    score: Double,
+    note: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation(
+    operation = "grades_save_grade",
+    successMessage = "تم حفظ درجة الطالب بنجاح.",
+    onSuccess = { onSuccess() },
+    onFailure = onFailure,
+  ) { state ->
+    gradesRepo.recordOrUpdateStudentGrade(
+      schoolId = state.schoolId,
+      actorRole = state.activeRole,
+      actorProfileId = state.activeProfileId,
+      examId = examId,
+      studentId = studentId,
+      score = score,
+      note = note,
+    )
+  }
+
+  fun submitForReview(examId: String) =
+    runMutation("grades_submit_review", "تم إرسال الامتحان للمراجعة.") { state ->
+      gradesRepo.submitExamForReview(state.schoolId, state.activeRole, state.activeProfileId, examId)
+    }
+
+  fun approveAndLock(examId: String) =
+    runMutation("grades_approve_lock", "تم اعتماد وقفل الدرجات نهائياً.") { state ->
+      gradesRepo.approveAndLockExam(state.schoolId, state.activeRole, state.activeProfileId, examId)
+    }
+
+  fun returnToDraft(
+    examId: String,
+    reason: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation(
+    operation = "grades_return_draft",
+    successMessage = "تم إرجاع الامتحان إلى مسودة.",
+    onSuccess = { onSuccess() },
+    onFailure = onFailure,
+  ) { state ->
+    gradesRepo.returnExamToDraft(state.schoolId, state.activeRole, state.activeProfileId, examId, reason)
+  }
+
+  fun reopenLockedExam(
+    examId: String,
+    reason: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation(
+    operation = "grades_reopen_locked",
+    successMessage = "تمت إعادة فتح الامتحان للمراجعة مع توثيق السبب.",
+    onSuccess = { onSuccess() },
+    onFailure = onFailure,
+  ) { state ->
+    gradesRepo.reopenLockedExam(state.schoolId, state.activeRole, state.activeProfileId, examId, reason)
+  }
+
+  fun deleteExam(
+    examId: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) =
+    runMutation(
+      operation = "grades_delete_exam",
+      successMessage = "تم حذف الامتحان.",
+      onSuccess = {
+        if (selectedExamIdFlow.value == examId) {
+          selectExam(null)
+        }
+        onSuccess()
+      },
+      onFailure = onFailure,
+    ) { state ->
+      gradesRepo.deleteExam(state.schoolId, state.activeRole, state.activeProfileId, examId)
+    }
+
+  private fun <T> runMutation(
+    operation: String,
+    successMessage: String,
+    onSuccess: (T) -> Unit = {},
+    onFailure: (String) -> Unit = {},
+    block: suspend (GradesExamsUiState) -> LocalRepositoryResult<T>,
   ) {
     val state = _uiState.value
     if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      handleResult(
-        gradesRepo.createExam(
-          schoolId = state.schoolId,
-          actorRole = state.activeRole,
-          actorProfileId = state.activeProfileId,
-          sectionId = sectionId,
-          subjectId = subjectId,
-          title = title,
-          examType = examType,
-          examDateIso = dateIso,
-          maxScore = maxScore,
-          passingScore = passingScore,
-        ),
-        "تم إنشاء الامتحان بنجاح (بحالة مسودة).",
-      )
+    launchSafeMutation(
+      operation = operation,
+      inFlightGuard = mutationGuard,
+      successMessage = successMessage,
+      onSavingChanged = { saving -> _uiState.update { it.copy(isSaving = saving) } },
+      onBanner = { banner -> _uiState.update { it.copy(banner = banner) } },
+      onSuccess = onSuccess,
+      onFailure = onFailure,
+    ) {
+      block(state)
     }
-  }
-
-  fun saveGrade(examId: String, studentId: String, score: Double, note: String) {
-    val state = _uiState.value
-    if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      handleResult(
-        gradesRepo.recordOrUpdateStudentGrade(
-          schoolId = state.schoolId,
-          actorRole = state.activeRole,
-          actorProfileId = state.activeProfileId,
-          examId = examId,
-          studentId = studentId,
-          score = score,
-          note = note,
-        ),
-        "تم حفظ درجة الطالب بنجاح.",
-      )
-    }
-  }
-
-  fun submitForReview(examId: String) {
-    val state = _uiState.value
-    if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      handleResult(gradesRepo.submitExamForReview(state.schoolId, state.activeRole, state.activeProfileId, examId), "تم إرسال الامتحان للمراجعة.")
-    }
-  }
-
-  fun approveAndLock(examId: String) {
-    val state = _uiState.value
-    if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      handleResult(gradesRepo.approveAndLockExam(state.schoolId, state.activeRole, state.activeProfileId, examId), "تم اعتماد وقفل الدرجات نهائياً.")
-    }
-  }
-
-  fun returnToDraft(examId: String, reason: String) {
-    val state = _uiState.value
-    if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      handleResult(gradesRepo.returnExamToDraft(state.schoolId, state.activeRole, state.activeProfileId, examId, reason), "تم إرجاع الامتحان إلى مسودة.")
-    }
-  }
-
-  fun reopenLockedExam(examId: String, reason: String) {
-    val state = _uiState.value
-    if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      handleResult(gradesRepo.reopenLockedExam(state.schoolId, state.activeRole, state.activeProfileId, examId, reason), "تمت إعادة فتح الامتحان للمراجعة مع توثيق السبب.")
-    }
-  }
-
-  fun deleteExam(examId: String) {
-    val state = _uiState.value
-    if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      val result = gradesRepo.deleteExam(state.schoolId, state.activeRole, state.activeProfileId, examId)
-      if (result is LocalRepositoryResult.Success && selectedExamIdFlow.value == examId) {
-        selectExam(null)
-      }
-      handleResult(result, "تم حذف الامتحان.")
-    }
-  }
-
-  private fun <T> handleResult(result: LocalRepositoryResult<T>, successMessage: String) {
-    val banner = when (result) {
-      is LocalRepositoryResult.Success -> UserFeedbackBanner(successMessage, FeedbackTone.SUCCESS)
-      is LocalRepositoryResult.Denied -> UserFeedbackBanner(result.decision.reasonAr, FeedbackTone.ERROR)
-      is LocalRepositoryResult.ValidationError -> UserFeedbackBanner(result.messageAr, FeedbackTone.WARNING)
-      is LocalRepositoryResult.NotFound -> UserFeedbackBanner(result.messageAr, FeedbackTone.WARNING)
-      is LocalRepositoryResult.Failure -> UserFeedbackBanner(result.messageAr, FeedbackTone.ERROR)
-    }
-    _uiState.update { it.copy(banner = banner) }
   }
 
   private data class Payload(

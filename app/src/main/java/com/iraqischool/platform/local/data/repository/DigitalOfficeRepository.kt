@@ -23,6 +23,7 @@ import com.iraqischool.platform.local.security.LocalPermissionPolicy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import java.util.Locale
 import java.util.UUID
 
 data class DigitalOfficeSnapshot(
@@ -166,65 +167,72 @@ class DigitalOfficeRepository(
       if (!LocalDateValidator.isValidIsoDate(cleanDue)) return LocalRepositoryResult.ValidationError("تاريخ الاستحقاق غير صالح (YYYY-MM-DD).")
       if (cleanDue < documentDateIso.trim()) return LocalRepositoryResult.ValidationError("تاريخ الاستحقاق لا يمكن أن يسبق تاريخ الوثيقة.")
     }
-    schoolDao.getAcademicYearById(schoolId, academicYearId)
-      ?: return LocalRepositoryResult.ValidationError("العام الدراسي غير موجود في هذه المدرسة.")
-    val cleanAssignee = assignedProfileId?.takeIf { it.isNotBlank() }
-    if (cleanAssignee != null) {
-      val profile = schoolDao.getStaffProfileById(schoolId, cleanAssignee)
-      if (profile == null || !profile.isActive) {
-        return LocalRepositoryResult.ValidationError("المسؤول المحال إليه غير موجود أو غير نشط.")
+    return runSafeDbWrite(
+      operation = "createDocument",
+      onConstraint = {
+        LocalRepositoryResult.ValidationError("الرقم المرجعي مستخدم مسبقاً في هذه المدرسة.")
+      },
+    ) {
+      schoolDao.getAcademicYearById(schoolId, academicYearId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("العام الدراسي غير موجود في هذه المدرسة.")
+      val cleanAssignee = assignedProfileId?.takeIf { it.isNotBlank() }
+      if (cleanAssignee != null) {
+        val profile = schoolDao.getStaffProfileById(schoolId, cleanAssignee)
+        if (profile == null || !profile.isActive) {
+          return@runSafeDbWrite LocalRepositoryResult.ValidationError("المسؤول المحال إليه غير موجود أو غير نشط.")
+        }
       }
-    }
 
-    val seq = officeDao.countDocuments(schoolId) + 1
-    val refNum = initialReferenceNumber?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
-      ?: "${documentType.refPrefix}-${documentDateIso.take(4)}-${seq.toString().padStart(3, '0')}-${UUID.randomUUID().toString().take(3).uppercase()}"
-    if (officeDao.getDocumentByRef(schoolId, refNum) != null) {
-      return LocalRepositoryResult.ValidationError("الرقم المرجعي «$refNum» مستخدم مسبقاً في هذه المدرسة.")
-    }
+      val seq = officeDao.countDocuments(schoolId) + 1
+      val refNum = initialReferenceNumber?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        ?: "${documentType.refPrefix}-${documentDateIso.take(4)}-${seq.toString().padStart(3, '0')}-${UUID.randomUUID().toString().take(3).uppercase(Locale.ROOT)}"
+      if (officeDao.getDocumentByRef(schoolId, refNum) != null) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("الرقم المرجعي «$refNum» مستخدم مسبقاً في هذه المدرسة.")
+      }
 
-    val now = nowEpochMsProvider()
-    val id = "doc_${UUID.randomUUID().toString().take(10)}"
-    val docEntity = LocalOfficeDocumentEntity(
-      id = id,
-      schoolId = schoolId,
-      academicYearId = academicYearId,
-      referenceNumber = refNum,
-      documentType = documentType.name,
-      subject = subject.trim(),
-      body = body.trim(),
-      counterparty = counterparty.trim(),
-      documentDateIso = documentDateIso.trim(),
-      dueDateIso = cleanDue,
-      priority = priority.name,
-      status = OfficeDocumentStatus.DRAFT.name,
-      assignedProfileId = cleanAssignee,
-      isConfidential = isConfidential,
-      isArchived = false,
-      isDemoData = false,
-      createdByProfileId = actorProfileId,
-      createdByRole = actorRole.name,
-      approvedByProfileId = null,
-      approvedByRole = null,
-      approvedAtEpochMs = null,
-      createdAtEpochMs = now,
-      updatedAtEpochMs = now,
-    )
-    val logEntity = LocalOfficeWorkflowLogEntity(
-      id = "owl_${UUID.randomUUID().toString().take(10)}",
-      schoolId = schoolId,
-      documentId = id,
-      actionType = OfficeWorkflowAction.CREATED.name,
-      fromStatus = null,
-      toStatus = OfficeDocumentStatus.DRAFT.name,
-      noteAr = "إنشاء ${documentType.labelAr} برقم مرجعي $refNum.",
-      actorProfileId = actorProfileId,
-      actorRole = actorRole.name,
-      createdAtEpochMs = now,
-    )
-    officeDao.createDocumentWithLog(docEntity, logEntity)
-    audit(schoolId, actorProfileId, actorRole, "CREATE_OFFICE_DOC", true, "إنشاء ${documentType.labelAr} $refNum — ${subject.trim()}.")
-    return LocalRepositoryResult.Success(id)
+      val now = nowEpochMsProvider()
+      val id = "doc_${UUID.randomUUID().toString().take(10)}"
+      val docEntity = LocalOfficeDocumentEntity(
+        id = id,
+        schoolId = schoolId,
+        academicYearId = academicYearId,
+        referenceNumber = refNum,
+        documentType = documentType.name,
+        subject = subject.trim(),
+        body = body.trim(),
+        counterparty = counterparty.trim(),
+        documentDateIso = documentDateIso.trim(),
+        dueDateIso = cleanDue,
+        priority = priority.name,
+        status = OfficeDocumentStatus.DRAFT.name,
+        assignedProfileId = cleanAssignee,
+        isConfidential = isConfidential,
+        isArchived = false,
+        isDemoData = false,
+        createdByProfileId = actorProfileId,
+        createdByRole = actorRole.name,
+        approvedByProfileId = null,
+        approvedByRole = null,
+        approvedAtEpochMs = null,
+        createdAtEpochMs = now,
+        updatedAtEpochMs = now,
+      )
+      val logEntity = LocalOfficeWorkflowLogEntity(
+        id = "owl_${UUID.randomUUID().toString().take(10)}",
+        schoolId = schoolId,
+        documentId = id,
+        actionType = OfficeWorkflowAction.CREATED.name,
+        fromStatus = null,
+        toStatus = OfficeDocumentStatus.DRAFT.name,
+        noteAr = "إنشاء ${documentType.labelAr} برقم مرجعي $refNum.",
+        actorProfileId = actorProfileId,
+        actorRole = actorRole.name,
+        createdAtEpochMs = now,
+      )
+      officeDao.createDocumentWithLog(docEntity, logEntity)
+      audit(schoolId, actorProfileId, actorRole, "CREATE_OFFICE_DOC", true, "إنشاء ${documentType.labelAr} $refNum — ${subject.trim()}.")
+      LocalRepositoryResult.Success(id)
+    }
   }
 
   suspend fun transitionDocumentStatus(
@@ -242,54 +250,56 @@ class DigitalOfficeRepository(
     }
     checkAccess(schoolId, actorRole, actorProfileId, requiredAction, "TRANSITION_OFFICE_DOC_${targetStatus.name}")?.let { return it }
 
-    val existing = officeDao.getDocumentById(schoolId, documentId)
-      ?: return LocalRepositoryResult.NotFound("المعاملة المطلوبة غير موجودة.")
-    if (existing.isConfidential && actorRole !in setOf(SchoolRole.PRINCIPAL, SchoolRole.VICE_PRINCIPAL)) {
-      audit(schoolId, actorProfileId, actorRole, "CONFIDENTIAL_DOC_ACCESS", false, "منع الوصول أو التعديل على وثيقة سرية (${existing.referenceNumber}).")
-      return LocalRepositoryResult.Denied(
-        LocalAccessDecision.Denied(actorRole, SchoolModule.DIGITAL_OFFICE, requiredAction, "لا تملك صلاحية التعامل مع الوثائق السرية."),
+    return runSafeDbWrite(operation = "transitionDocumentStatus") {
+      val existing = officeDao.getDocumentById(schoolId, documentId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("المعاملة المطلوبة غير موجودة.")
+      if (existing.isConfidential && actorRole !in setOf(SchoolRole.PRINCIPAL, SchoolRole.VICE_PRINCIPAL)) {
+        audit(schoolId, actorProfileId, actorRole, "CONFIDENTIAL_DOC_ACCESS", false, "منع الوصول أو التعديل على وثيقة سرية (${existing.referenceNumber}).")
+        return@runSafeDbWrite LocalRepositoryResult.Denied(
+          LocalAccessDecision.Denied(actorRole, SchoolModule.DIGITAL_OFFICE, requiredAction, "لا تملك صلاحية التعامل مع الوثائق السرية."),
+        )
+      }
+
+      val currentStatus = runCatching { OfficeDocumentStatus.valueOf(existing.status) }.getOrDefault(OfficeDocumentStatus.DRAFT)
+      val allowedNext = OfficeWorkflowRules.allowedNextStatuses(currentStatus, actorRole)
+      if (targetStatus !in allowedNext) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("الانتقال من «${currentStatus.labelAr}» إلى «${targetStatus.labelAr}» غير مسموح لدورك الحالي أو يتجاوز تسلسل المعاملة.")
+      }
+
+      val now = nowEpochMsProvider()
+      val updated = existing.copy(
+        status = targetStatus.name,
+        isArchived = targetStatus == OfficeDocumentStatus.ARCHIVED,
+        approvedByProfileId = if (targetStatus == OfficeDocumentStatus.APPROVED) actorProfileId else existing.approvedByProfileId,
+        approvedByRole = if (targetStatus == OfficeDocumentStatus.APPROVED) actorRole.name else existing.approvedByRole,
+        approvedAtEpochMs = if (targetStatus == OfficeDocumentStatus.APPROVED) now else existing.approvedAtEpochMs,
+        updatedAtEpochMs = now,
       )
+      val wfAction = when (targetStatus) {
+        OfficeDocumentStatus.REGISTERED -> OfficeWorkflowAction.REGISTERED
+        OfficeDocumentStatus.IN_REVIEW -> OfficeWorkflowAction.SUBMITTED
+        OfficeDocumentStatus.APPROVED -> OfficeWorkflowAction.APPROVED
+        OfficeDocumentStatus.DISPATCHED -> OfficeWorkflowAction.DISPATCHED
+        OfficeDocumentStatus.CLOSED -> if (currentStatus == OfficeDocumentStatus.ARCHIVED) OfficeWorkflowAction.RESTORED else OfficeWorkflowAction.CLOSED
+        OfficeDocumentStatus.ARCHIVED -> OfficeWorkflowAction.ARCHIVED
+        OfficeDocumentStatus.DRAFT -> OfficeWorkflowAction.CREATED
+      }
+      val log = LocalOfficeWorkflowLogEntity(
+        id = "owl_${UUID.randomUUID().toString().take(10)}",
+        schoolId = schoolId,
+        documentId = documentId,
+        actionType = wfAction.name,
+        fromStatus = currentStatus.name,
+        toStatus = targetStatus.name,
+        noteAr = noteAr.trim().ifBlank { "تحويل الحالة من «${currentStatus.labelAr}» إلى «${targetStatus.labelAr}»." },
+        actorProfileId = actorProfileId,
+        actorRole = actorRole.name,
+        createdAtEpochMs = now,
+      )
+      officeDao.transitionDocumentWithLog(updated, log)
+      audit(schoolId, actorProfileId, actorRole, "TRANSITION_OFFICE_DOC", true, "تحديث المعاملة ${existing.referenceNumber}: ${currentStatus.labelAr} ← ${targetStatus.labelAr}.")
+      LocalRepositoryResult.Success(Unit)
     }
-
-    val currentStatus = runCatching { OfficeDocumentStatus.valueOf(existing.status) }.getOrDefault(OfficeDocumentStatus.DRAFT)
-    val allowedNext = OfficeWorkflowRules.allowedNextStatuses(currentStatus, actorRole)
-    if (targetStatus !in allowedNext) {
-      return LocalRepositoryResult.ValidationError("الانتقال من «${currentStatus.labelAr}» إلى «${targetStatus.labelAr}» غير مسموح لدورك الحالي أو يتجاوز تسلسل المعاملة.")
-    }
-
-    val now = nowEpochMsProvider()
-    val updated = existing.copy(
-      status = targetStatus.name,
-      isArchived = targetStatus == OfficeDocumentStatus.ARCHIVED,
-      approvedByProfileId = if (targetStatus == OfficeDocumentStatus.APPROVED) actorProfileId else existing.approvedByProfileId,
-      approvedByRole = if (targetStatus == OfficeDocumentStatus.APPROVED) actorRole.name else existing.approvedByRole,
-      approvedAtEpochMs = if (targetStatus == OfficeDocumentStatus.APPROVED) now else existing.approvedAtEpochMs,
-      updatedAtEpochMs = now,
-    )
-    val wfAction = when (targetStatus) {
-      OfficeDocumentStatus.REGISTERED -> OfficeWorkflowAction.REGISTERED
-      OfficeDocumentStatus.IN_REVIEW -> OfficeWorkflowAction.SUBMITTED
-      OfficeDocumentStatus.APPROVED -> OfficeWorkflowAction.APPROVED
-      OfficeDocumentStatus.DISPATCHED -> OfficeWorkflowAction.DISPATCHED
-      OfficeDocumentStatus.CLOSED -> if (currentStatus == OfficeDocumentStatus.ARCHIVED) OfficeWorkflowAction.RESTORED else OfficeWorkflowAction.CLOSED
-      OfficeDocumentStatus.ARCHIVED -> OfficeWorkflowAction.ARCHIVED
-      OfficeDocumentStatus.DRAFT -> OfficeWorkflowAction.CREATED
-    }
-    val log = LocalOfficeWorkflowLogEntity(
-      id = "owl_${UUID.randomUUID().toString().take(10)}",
-      schoolId = schoolId,
-      documentId = documentId,
-      actionType = wfAction.name,
-      fromStatus = currentStatus.name,
-      toStatus = targetStatus.name,
-      noteAr = noteAr.trim().ifBlank { "تحويل الحالة من «${currentStatus.labelAr}» إلى «${targetStatus.labelAr}»." },
-      actorProfileId = actorProfileId,
-      actorRole = actorRole.name,
-      createdAtEpochMs = now,
-    )
-    officeDao.transitionDocumentWithLog(updated, log)
-    audit(schoolId, actorProfileId, actorRole, "TRANSITION_OFFICE_DOC", true, "تحديث المعاملة ${existing.referenceNumber}: ${currentStatus.labelAr} ← ${targetStatus.labelAr}.")
-    return LocalRepositoryResult.Success(Unit)
   }
 
   suspend fun assignDocument(
@@ -301,35 +311,37 @@ class DigitalOfficeRepository(
     noteAr: String = "",
   ): LocalRepositoryResult<Unit> {
     checkAccess(schoolId, actorRole, actorProfileId, ModuleAction.UPDATE, "ASSIGN_OFFICE_DOC")?.let { return it }
-    val existing = officeDao.getDocumentById(schoolId, documentId)
-      ?: return LocalRepositoryResult.NotFound("المعاملة المطلوبة غير موجودة.")
-    if (existing.isConfidential && actorRole !in setOf(SchoolRole.PRINCIPAL, SchoolRole.VICE_PRINCIPAL)) {
-      audit(schoolId, actorProfileId, actorRole, "ASSIGN_CONFIDENTIAL_DOC", false, "منع إحالة وثيقة سرية.")
-      return LocalRepositoryResult.Denied(
-        LocalAccessDecision.Denied(actorRole, SchoolModule.DIGITAL_OFFICE, ModuleAction.UPDATE, "إحالة الوثائق السرية محصورة بالإدارة العليا."),
+    return runSafeDbWrite(operation = "assignDocument") {
+      val existing = officeDao.getDocumentById(schoolId, documentId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("المعاملة المطلوبة غير موجودة.")
+      if (existing.isConfidential && actorRole !in setOf(SchoolRole.PRINCIPAL, SchoolRole.VICE_PRINCIPAL)) {
+        audit(schoolId, actorProfileId, actorRole, "ASSIGN_CONFIDENTIAL_DOC", false, "منع إحالة وثيقة سرية.")
+        return@runSafeDbWrite LocalRepositoryResult.Denied(
+          LocalAccessDecision.Denied(actorRole, SchoolModule.DIGITAL_OFFICE, ModuleAction.UPDATE, "إحالة الوثائق السرية محصورة بالإدارة العليا."),
+        )
+      }
+      val profile = schoolDao.getStaffProfileById(schoolId, assigneeProfileId)
+      if (profile == null || !profile.isActive) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("المسؤول المختار غير موجود أو غير نشط.")
+      }
+      val now = nowEpochMsProvider()
+      val updated = existing.copy(assignedProfileId = assigneeProfileId, updatedAtEpochMs = now)
+      val log = LocalOfficeWorkflowLogEntity(
+        id = "owl_${UUID.randomUUID().toString().take(10)}",
+        schoolId = schoolId,
+        documentId = documentId,
+        actionType = OfficeWorkflowAction.REFERRED.name,
+        fromStatus = existing.status,
+        toStatus = existing.status,
+        noteAr = noteAr.trim().ifBlank { "إحالة المعاملة إلى ${profile.displayName}." },
+        actorProfileId = actorProfileId,
+        actorRole = actorRole.name,
+        createdAtEpochMs = now,
       )
+      officeDao.transitionDocumentWithLog(updated, log)
+      audit(schoolId, actorProfileId, actorRole, "ASSIGN_OFFICE_DOC", true, "إحالة المعاملة ${existing.referenceNumber} إلى ${profile.displayName}.")
+      LocalRepositoryResult.Success(Unit)
     }
-    val profile = schoolDao.getStaffProfileById(schoolId, assigneeProfileId)
-    if (profile == null || !profile.isActive) {
-      return LocalRepositoryResult.ValidationError("المسؤول المختار غير موجود أو غير نشط.")
-    }
-    val now = nowEpochMsProvider()
-    val updated = existing.copy(assignedProfileId = assigneeProfileId, updatedAtEpochMs = now)
-    val log = LocalOfficeWorkflowLogEntity(
-      id = "owl_${UUID.randomUUID().toString().take(10)}",
-      schoolId = schoolId,
-      documentId = documentId,
-      actionType = OfficeWorkflowAction.REFERRED.name,
-      fromStatus = existing.status,
-      toStatus = existing.status,
-      noteAr = noteAr.trim().ifBlank { "إحالة المعاملة إلى ${profile.displayName}." },
-      actorProfileId = actorProfileId,
-      actorRole = actorRole.name,
-      createdAtEpochMs = now,
-    )
-    officeDao.transitionDocumentWithLog(updated, log)
-    audit(schoolId, actorProfileId, actorRole, "ASSIGN_OFFICE_DOC", true, "إحالة المعاملة ${existing.referenceNumber} إلى ${profile.displayName}.")
-    return LocalRepositoryResult.Success(Unit)
   }
 
   suspend fun addAttachmentMetadata(
@@ -343,47 +355,49 @@ class DigitalOfficeRepository(
     sizeKb: Int,
   ): LocalRepositoryResult<String> {
     checkAccess(schoolId, actorRole, actorProfileId, ModuleAction.UPDATE, "ADD_OFFICE_ATTACHMENT")?.let { return it }
-    val existing = officeDao.getDocumentById(schoolId, documentId)
-      ?: return LocalRepositoryResult.NotFound("المعاملة المطلوبة غير موجودة.")
-    if (existing.isConfidential && actorRole !in setOf(SchoolRole.PRINCIPAL, SchoolRole.VICE_PRINCIPAL)) {
-      audit(schoolId, actorProfileId, actorRole, "ADD_CONFIDENTIAL_ATT", false, "منع إضافة مرفق لوثيقة سرية.")
-      return LocalRepositoryResult.Denied(
-        LocalAccessDecision.Denied(actorRole, SchoolModule.DIGITAL_OFFICE, ModuleAction.UPDATE, "لا تملك صلاحية تعديل الوثائق السرية."),
-      )
-    }
     if (fileName.trim().length < 2) return LocalRepositoryResult.ValidationError("يرجى إدخال اسم ملف واضح.")
     if (sizeKb !in 1..512_000) return LocalRepositoryResult.ValidationError("حجم المرفق يجب أن يكون بين 1 و512000 كيلوبايت.")
+    return runSafeDbWrite(operation = "addAttachmentMetadata") {
+      val existing = officeDao.getDocumentById(schoolId, documentId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("المعاملة المطلوبة غير موجودة.")
+      if (existing.isConfidential && actorRole !in setOf(SchoolRole.PRINCIPAL, SchoolRole.VICE_PRINCIPAL)) {
+        audit(schoolId, actorProfileId, actorRole, "ADD_CONFIDENTIAL_ATT", false, "منع إضافة مرفق لوثيقة سرية.")
+        return@runSafeDbWrite LocalRepositoryResult.Denied(
+          LocalAccessDecision.Denied(actorRole, SchoolModule.DIGITAL_OFFICE, ModuleAction.UPDATE, "لا تملك صلاحية تعديل الوثائق السرية."),
+        )
+      }
 
-    val now = nowEpochMsProvider()
-    val id = "att_${UUID.randomUUID().toString().take(10)}"
-    val att = LocalOfficeAttachmentEntity(
-      id = id,
-      schoolId = schoolId,
-      documentId = documentId,
-      fileName = fileName.trim(),
-      mimeLabel = mimeLabel.trim().ifBlank { "PDF" }.uppercase(),
-      storageRefNote = storageRefNote.trim().ifBlank { "مرجع أرشيف محلي وصفي" },
-      sizeKb = sizeKb,
-      addedByProfileId = actorProfileId,
-      addedByRole = actorRole.name,
-      isDemoData = false,
-      createdAtEpochMs = now,
-    )
-    val log = LocalOfficeWorkflowLogEntity(
-      id = "owl_${UUID.randomUUID().toString().take(10)}",
-      schoolId = schoolId,
-      documentId = documentId,
-      actionType = OfficeWorkflowAction.ATTACHMENT_ADDED.name,
-      fromStatus = existing.status,
-      toStatus = existing.status,
-      noteAr = "إضافة مرفق وصفي: ${att.fileName} (${att.sizeKb} KB).",
-      actorProfileId = actorProfileId,
-      actorRole = actorRole.name,
-      createdAtEpochMs = now,
-    )
-    officeDao.addAttachmentWithLog(att, log)
-    audit(schoolId, actorProfileId, actorRole, "ADD_OFFICE_ATTACHMENT", true, "إضافة مرفق ${att.fileName} إلى المعاملة ${existing.referenceNumber}.")
-    return LocalRepositoryResult.Success(id)
+      val now = nowEpochMsProvider()
+      val id = "att_${UUID.randomUUID().toString().take(10)}"
+      val att = LocalOfficeAttachmentEntity(
+        id = id,
+        schoolId = schoolId,
+        documentId = documentId,
+        fileName = fileName.trim(),
+        mimeLabel = mimeLabel.trim().ifBlank { "PDF" }.uppercase(Locale.ROOT),
+        storageRefNote = storageRefNote.trim().ifBlank { "مرجع أرشيف محلي وصفي" },
+        sizeKb = sizeKb,
+        addedByProfileId = actorProfileId,
+        addedByRole = actorRole.name,
+        isDemoData = false,
+        createdAtEpochMs = now,
+      )
+      val log = LocalOfficeWorkflowLogEntity(
+        id = "owl_${UUID.randomUUID().toString().take(10)}",
+        schoolId = schoolId,
+        documentId = documentId,
+        actionType = OfficeWorkflowAction.ATTACHMENT_ADDED.name,
+        fromStatus = existing.status,
+        toStatus = existing.status,
+        noteAr = "إضافة مرفق وصفي: ${att.fileName} (${att.sizeKb} KB).",
+        actorProfileId = actorProfileId,
+        actorRole = actorRole.name,
+        createdAtEpochMs = now,
+      )
+      officeDao.addAttachmentWithLog(att, log)
+      audit(schoolId, actorProfileId, actorRole, "ADD_OFFICE_ATTACHMENT", true, "إضافة مرفق ${att.fileName} إلى المعاملة ${existing.referenceNumber}.")
+      LocalRepositoryResult.Success(id)
+    }
   }
 
   suspend fun deleteDraftDocument(
@@ -393,17 +407,35 @@ class DigitalOfficeRepository(
     documentId: String,
   ): LocalRepositoryResult<Unit> {
     checkAccess(schoolId, actorRole, actorProfileId, ModuleAction.DELETE, "DELETE_OFFICE_DOC")?.let { return it }
-    val existing = officeDao.getDocumentById(schoolId, documentId)
-      ?: return LocalRepositoryResult.NotFound("المعاملة المطلوبة غير موجودة.")
-    if (existing.status != OfficeDocumentStatus.DRAFT.name) {
-      return LocalRepositoryResult.ValidationError("يُسمح فقط بحذف المسودات؛ المعاملات المسجلة أو المعتمدة يجب أرشفتها.")
+    return runSafeDbWrite(
+      operation = "deleteDraftDocument",
+      constraintMessageAr = "تعذّر حذف المسودة لارتباطها بسجلات تابعة. استخدم الأرشفة للحفاظ على سلامة السجل.",
+    ) {
+      val result = officeDao.deleteDraftIfEligibleAtomically(
+        schoolId = schoolId,
+        documentId = documentId,
+        draftStatusName = OfficeDocumentStatus.DRAFT.name,
+      )
+      when (result.outcome) {
+        com.iraqischool.platform.local.data.db.DraftDeleteOutcome.NOT_FOUND ->
+          LocalRepositoryResult.NotFound("المعاملة المطلوبة غير موجودة.")
+        com.iraqischool.platform.local.data.db.DraftDeleteOutcome.NOT_DRAFT ->
+          LocalRepositoryResult.ValidationError("يُسمح فقط بحذف المسودات؛ المعاملات المسجلة أو المعتمدة يجب أرشفتها.")
+        com.iraqischool.platform.local.data.db.DraftDeleteOutcome.HAS_ATTACHMENTS ->
+          LocalRepositoryResult.ValidationError("لا يمكن حذف مسودة مرتبطة بمرفقات مسجلة؛ استخدم الأرشفة للحفاظ على سلامة السجل.")
+        com.iraqischool.platform.local.data.db.DraftDeleteOutcome.DELETED -> {
+          audit(
+            schoolId,
+            actorProfileId,
+            actorRole,
+            "DELETE_OFFICE_DOC",
+            true,
+            "حذف مسودة ${result.referenceNumber} نهائياً مع ${result.deletedWorkflowLogsCount} سجل مسار عمل مرتبط.",
+          )
+          LocalRepositoryResult.Success(Unit)
+        }
+      }
     }
-    if (officeDao.countAttachmentsForDocument(schoolId, documentId) > 0) {
-      return LocalRepositoryResult.ValidationError("لا يمكن حذف مسودة مرتبطة بمرفقات مسجلة؛ استخدم الأرشفة للحفاظ على سلامة السجل.")
-    }
-    officeDao.deleteDraftDocumentAtomically(schoolId, documentId)
-    audit(schoolId, actorProfileId, actorRole, "DELETE_OFFICE_DOC", true, "حذف مسودة ${existing.referenceNumber}.")
-    return LocalRepositoryResult.Success(Unit)
   }
 
   private suspend fun checkAccess(
@@ -429,18 +461,20 @@ class DigitalOfficeRepository(
     allowed: Boolean,
     summaryAr: String,
   ) {
-    schoolDao.insertAuditLog(
-      LocalAuditLogEntity(
-        id = "audit_${UUID.randomUUID().toString().take(12)}",
-        schoolId = schoolId,
-        actorProfileId = actorProfileId,
-        actorRole = actorRole.name,
-        module = SchoolModule.DIGITAL_OFFICE.name,
-        action = action,
-        allowed = allowed,
-        summaryAr = summaryAr,
-        createdAtEpochMs = nowEpochMsProvider(),
-      ),
-    )
+    safeAuditWrite(operation = "officeAudit:$action") {
+      schoolDao.insertAuditLog(
+        LocalAuditLogEntity(
+          id = "audit_${UUID.randomUUID().toString().take(12)}",
+          schoolId = schoolId,
+          actorProfileId = actorProfileId,
+          actorRole = actorRole.name,
+          module = SchoolModule.DIGITAL_OFFICE.name,
+          action = action,
+          allowed = allowed,
+          summaryAr = summaryAr,
+          createdAtEpochMs = nowEpochMsProvider(),
+        ),
+      )
+    }
   }
 }

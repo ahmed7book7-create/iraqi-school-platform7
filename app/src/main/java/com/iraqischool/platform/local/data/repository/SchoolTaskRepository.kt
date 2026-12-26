@@ -14,6 +14,8 @@ import com.iraqischool.platform.local.model.TaskPriority
 import com.iraqischool.platform.local.model.TaskStatus
 import com.iraqischool.platform.local.security.CalendarTasksPermissionRules
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
+import com.iraqischool.platform.local.security.TeacherScope
+import com.iraqischool.platform.local.security.TeacherScopeResolver
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
@@ -36,30 +38,43 @@ class SchoolTaskRepository(
   private val schoolDao: LocalSchoolDao,
   private val taskDao: SchoolTaskDao,
   private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
+  private val teacherScopeResolver: TeacherScopeResolver? = null,
 ) {
 
   fun observeTasks(
     schoolId: String,
     actorRole: SchoolRole,
+    actorProfileId: String? = null,
   ): Flow<LocalRepositoryResult<List<SchoolTaskModel>>> {
     val decision = LocalPermissionPolicy.evaluate(actorRole, SchoolModule.CALENDAR_TASKS, ModuleAction.VIEW)
     if (decision is com.iraqischool.platform.local.model.LocalAccessDecision.Denied) {
       return flowOf(LocalRepositoryResult.Denied(decision))
     }
+    val scopeFlow = TeacherScopeResolver.observeOrFailClosed(teacherScopeResolver, schoolId, actorRole, actorProfileId)
     return combine(
+      scopeFlow,
       taskDao.observeTasks(schoolId),
       schoolDao.observeAcademicYears(schoolId),
       schoolDao.observeStaffProfiles(schoolId),
-    ) { entities, years, profiles ->
+    ) { scope, entities, years, profiles ->
+      if (scope is TeacherScope.EmptyBlockedScope) {
+        return@combine LocalRepositoryResult.Denied(
+          TeacherScopeResolver.toDenied(SchoolModule.CALENDAR_TASKS, ModuleAction.VIEW, scope),
+        )
+      }
       val yearMap = years.associateBy { it.id }
       val profileMap = profiles.associateBy { it.id }
-      val canSeeAll = CalendarTasksPermissionRules.canViewAllSchoolTasks(actorRole)
       val visible = entities.filter { entity ->
-        if (canSeeAll) {
-          true
-        } else {
-          entity.assigneeRole == actorRole.name || entity.createdByRole == actorRole.name
-        }
+        val profileAllowed = CalendarTasksPermissionRules.canAccessTaskByProfile(
+          actorRole = actorRole,
+          actorProfileId = actorProfileId,
+          assigneeProfileId = entity.assigneeProfileId,
+          createdByProfileId = entity.createdByProfileId,
+        )
+        val yearAllowed = scope !is TeacherScope.Scoped ||
+          entity.academicYearId == null ||
+          entity.academicYearId == scope.academicYearId
+        profileAllowed && yearAllowed
       }
       val models = visible.map { e ->
         val assigneeProfile = profileMap[e.assigneeProfileId]
@@ -120,58 +135,78 @@ class SchoolTaskRepository(
       return LocalRepositoryResult.ValidationError("مدة التذكير لا يمكن أن تكون سالبة.")
     }
 
-    val assignee = schoolDao.getStaffProfileByRoleOrId(schoolId, input.assigneeProfileId)
-      ?: return LocalRepositoryResult.ValidationError("المسؤول المحدد غير موجود ضمن ملفات هذه المدرسة.")
-    if (!assignee.isActive) {
-      return LocalRepositoryResult.ValidationError("لا يمكن إسناد مهمة إلى حساب غير فعّال.")
-    }
-    val targetRole = runCatching { SchoolRole.valueOf(assignee.roleName) }.getOrNull()
-      ?: return LocalRepositoryResult.ValidationError("دور المسؤول غير صالح.")
+    return runSafeDbWrite(operation = "createTask") {
+      val assignee = schoolDao.getStaffProfileByRoleOrId(schoolId, input.assigneeProfileId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("المسؤول المحدد غير موجود ضمن ملفات هذه المدرسة.")
+      if (!assignee.isActive) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن إسناد مهمة إلى حساب غير فعّال.")
+      }
+      val targetRole = runCatching { SchoolRole.valueOf(assignee.roleName) }.getOrNull()
+        ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("دور المسؤول غير صالح.")
 
-    if (!CalendarTasksPermissionRules.canAssignTaskTo(actorRole, targetRole)) {
-      val denied = CalendarTasksPermissionRules.denied(
-        role = actorRole,
+      if (!CalendarTasksPermissionRules.canAssignTaskTo(actorRole, targetRole)) {
+        val denied = CalendarTasksPermissionRules.denied(
+          role = actorRole,
+          action = ModuleAction.CREATE,
+          reasonAr = "لا تملك صلاحية إنشاء أو إسناد مهمة إلى هذا الدور.",
+        )
+        audit(schoolId, actorProfileId, actorRole, "CREATE_TASK", false, denied.reasonAr)
+        return@runSafeDbWrite LocalRepositoryResult.Denied(denied)
+      }
+
+      val cleanYearId = input.academicYearId?.takeIf { it.isNotBlank() }
+      if (cleanYearId != null) {
+        schoolDao.getAcademicYearById(schoolId, cleanYearId)
+          ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("العام الدراسي المحدد غير موجود ضمن هذه المدرسة.")
+      }
+
+      checkTeacherTaskWriteScope(
+        schoolId = schoolId,
+        actorRole = actorRole,
+        actorProfileId = actorProfileId,
         action = ModuleAction.CREATE,
-        reasonAr = "لا تملك صلاحية إنشاء أو إسناد مهمة إلى هذا الدور.",
+        academicYearId = cleanYearId,
+      )?.let { return@runSafeDbWrite it }
+
+      if (actorRole == SchoolRole.TEACHER && assignee.id != actorProfileId) {
+        val denied = CalendarTasksPermissionRules.denied(
+          role = actorRole,
+          action = ModuleAction.CREATE,
+          reasonAr = "لا يُسمح للمعلم بإسناد المهام إلا لنفسه فقط.",
+        )
+        audit(schoolId, actorProfileId, actorRole, "CREATE_TASK", false, denied.reasonAr)
+        return@runSafeDbWrite LocalRepositoryResult.Denied(denied)
+      }
+
+      val id = "task_${UUID.randomUUID().toString().take(12)}"
+      val completedAt = if (input.status == TaskStatus.COMPLETED) now else null
+      val entity = LocalSchoolTaskEntity(
+        id = id,
+        schoolId = schoolId,
+        academicYearId = cleanYearId,
+        title = input.title.trim(),
+        description = input.description.trim(),
+        assigneeProfileId = assignee.id,
+        assigneeRole = assignee.roleName,
+        createdDateIso = createdDate,
+        dueDateIso = dueDate,
+        dueTimeHm = cleanDueTime,
+        priority = input.priority.name,
+        status = input.status.name,
+        reminderMinutesBefore = input.reminderMinutesBefore,
+        reminderDismissed = false,
+        isArchived = false,
+        completedAtEpochMs = completedAt,
+        createdByProfileId = actorProfileId,
+        createdByRole = actorRole.name,
+        isDemoData = false,
+        createdAtEpochMs = now,
+        updatedAtEpochMs = now,
       )
-      audit(schoolId, actorProfileId, actorRole, "CREATE_TASK", false, denied.reasonAr)
-      return LocalRepositoryResult.Denied(denied)
+      taskDao.insertTask(entity)
+      audit(schoolId, actorProfileId, actorRole, "CREATE_TASK", true, "تم إنشاء المهمة «${entity.title}» وإسنادها إلى ${assignee.displayName} بتاريخ استحقاق $dueDate.")
+      LocalRepositoryResult.Success(id)
     }
-
-    val cleanYearId = input.academicYearId?.takeIf { it.isNotBlank() }
-    if (cleanYearId != null) {
-      schoolDao.getAcademicYearById(schoolId, cleanYearId)
-        ?: return LocalRepositoryResult.ValidationError("العام الدراسي المحدد غير موجود ضمن هذه المدرسة.")
-    }
-
-    val id = "task_${UUID.randomUUID().toString().take(12)}"
-    val completedAt = if (input.status == TaskStatus.COMPLETED) now else null
-    val entity = LocalSchoolTaskEntity(
-      id = id,
-      schoolId = schoolId,
-      academicYearId = cleanYearId,
-      title = input.title.trim(),
-      description = input.description.trim(),
-      assigneeProfileId = assignee.id,
-      assigneeRole = assignee.roleName,
-      createdDateIso = createdDate,
-      dueDateIso = dueDate,
-      dueTimeHm = cleanDueTime,
-      priority = input.priority.name,
-      status = input.status.name,
-      reminderMinutesBefore = input.reminderMinutesBefore,
-      reminderDismissed = false,
-      isArchived = false,
-      completedAtEpochMs = completedAt,
-      createdByProfileId = actorProfileId,
-      createdByRole = actorRole.name,
-      isDemoData = false,
-      createdAtEpochMs = now,
-      updatedAtEpochMs = now,
-    )
-    taskDao.insertTask(entity)
-    audit(schoolId, actorProfileId, actorRole, "CREATE_TASK", true, "تم إنشاء المهمة «${entity.title}» وإسنادها إلى ${assignee.displayName} بتاريخ استحقاق $dueDate.")
-    return LocalRepositoryResult.Success(id)
   }
 
   suspend fun updateTask(
@@ -180,44 +215,58 @@ class SchoolTaskRepository(
     actorProfileId: String,
     taskId: String,
     input: SchoolTaskInput,
-  ): LocalRepositoryResult<Unit> {
+  ): LocalRepositoryResult<Unit> = runSafeDbWrite(operation = "updateTask") {
     val existing = taskDao.getTaskById(schoolId, taskId)
-      ?: return LocalRepositoryResult.NotFound("المهمة المطلوبة غير موجودة.")
+      ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("المهمة المطلوبة غير موجودة.")
     val existingAssigneeRole = runCatching { SchoolRole.valueOf(existing.assigneeRole) }.getOrDefault(SchoolRole.PRINCIPAL)
-    val creatorRole = runCatching { SchoolRole.valueOf(existing.createdByRole) }.getOrDefault(SchoolRole.PRINCIPAL)
 
-    if (!CalendarTasksPermissionRules.canUpdateTaskDetails(actorRole, existingAssigneeRole, creatorRole)) {
+    if (!CalendarTasksPermissionRules.canUpdateTaskDetailsByProfile(
+        actorRole = actorRole,
+        actorProfileId = actorProfileId,
+        existingAssigneeRole = existingAssigneeRole,
+        existingAssigneeProfileId = existing.assigneeProfileId,
+        createdByProfileId = existing.createdByProfileId,
+      )
+    ) {
       val denied = CalendarTasksPermissionRules.denied(
         role = actorRole,
         action = ModuleAction.UPDATE,
         reasonAr = "لا تملك صلاحية تعديل تفاصيل هذه المهمة.",
       )
       audit(schoolId, actorProfileId, actorRole, "UPDATE_TASK", false, "${denied.reasonAr} (${existing.title})")
-      return LocalRepositoryResult.Denied(denied)
+      return@runSafeDbWrite LocalRepositoryResult.Denied(denied)
     }
 
+    checkTeacherTaskWriteScope(
+      schoolId = schoolId,
+      actorRole = actorRole,
+      actorProfileId = actorProfileId,
+      action = ModuleAction.UPDATE,
+      academicYearId = existing.academicYearId,
+    )?.let { return@runSafeDbWrite it }
+
     if (input.title.trim().length < 2) {
-      return LocalRepositoryResult.ValidationError("يرجى إدخال عنوان واضح للمهمة (حرفان على الأقل).")
+      return@runSafeDbWrite LocalRepositoryResult.ValidationError("يرجى إدخال عنوان واضح للمهمة (حرفان على الأقل).")
     }
     val dueDate = input.dueDateIso.trim()
     if (!LocalDateValidator.isValidIsoDate(dueDate)) {
-      return LocalRepositoryResult.ValidationError("صيغة تاريخ الاستحقاق غير صالحة (YYYY-MM-DD).")
+      return@runSafeDbWrite LocalRepositoryResult.ValidationError("صيغة تاريخ الاستحقاق غير صالحة (YYYY-MM-DD).")
     }
     if (dueDate < existing.createdDateIso) {
-      return LocalRepositoryResult.ValidationError("تاريخ الاستحقاق لا يمكن أن يسبق تاريخ إنشاء المهمة (${existing.createdDateIso}).")
+      return@runSafeDbWrite LocalRepositoryResult.ValidationError("تاريخ الاستحقاق لا يمكن أن يسبق تاريخ إنشاء المهمة (${existing.createdDateIso}).")
     }
     val cleanDueTime = input.dueTimeHm?.trim()?.takeIf { it.isNotEmpty() }
     if (cleanDueTime != null && !CalendarDateUtils.isValidTimeHm(cleanDueTime)) {
-      return LocalRepositoryResult.ValidationError("صيغة وقت الاستحقاق غير صالحة (استخدم HH:mm).")
+      return@runSafeDbWrite LocalRepositoryResult.ValidationError("صيغة وقت الاستحقاق غير صالحة (استخدم HH:mm).")
     }
     if (input.reminderMinutesBefore != null && input.reminderMinutesBefore < 0) {
-      return LocalRepositoryResult.ValidationError("مدة التذكير لا يمكن أن تكون سالبة.")
+      return@runSafeDbWrite LocalRepositoryResult.ValidationError("مدة التذكير لا يمكن أن تكون سالبة.")
     }
 
     val assignee = schoolDao.getStaffProfileByRoleOrId(schoolId, input.assigneeProfileId)
-      ?: return LocalRepositoryResult.ValidationError("المسؤول المحدد غير موجود ضمن ملفات هذه المدرسة.")
+      ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("المسؤول المحدد غير موجود ضمن ملفات هذه المدرسة.")
     val targetRole = runCatching { SchoolRole.valueOf(assignee.roleName) }.getOrNull()
-      ?: return LocalRepositoryResult.ValidationError("دور المسؤول غير صالح.")
+      ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("دور المسؤول غير صالح.")
 
     if (!CalendarTasksPermissionRules.canAssignTaskTo(actorRole, targetRole)) {
       val denied = CalendarTasksPermissionRules.denied(
@@ -226,13 +275,31 @@ class SchoolTaskRepository(
         reasonAr = "لا تملك صلاحية إعادة إسناد المهمة إلى هذا الدور.",
       )
       audit(schoolId, actorProfileId, actorRole, "REASSIGN_TASK", false, denied.reasonAr)
-      return LocalRepositoryResult.Denied(denied)
+      return@runSafeDbWrite LocalRepositoryResult.Denied(denied)
     }
 
     val cleanYearId = input.academicYearId?.takeIf { it.isNotBlank() }
     if (cleanYearId != null) {
       schoolDao.getAcademicYearById(schoolId, cleanYearId)
-        ?: return LocalRepositoryResult.ValidationError("العام الدراسي المحدد غير موجود.")
+        ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("العام الدراسي المحدد غير موجود.")
+    }
+
+    checkTeacherTaskWriteScope(
+      schoolId = schoolId,
+      actorRole = actorRole,
+      actorProfileId = actorProfileId,
+      action = ModuleAction.UPDATE,
+      academicYearId = cleanYearId,
+    )?.let { return@runSafeDbWrite it }
+
+    if (actorRole == SchoolRole.TEACHER && assignee.id != actorProfileId) {
+      val denied = CalendarTasksPermissionRules.denied(
+        role = actorRole,
+        action = ModuleAction.UPDATE,
+        reasonAr = "لا يُسمح للمعلم بإعادة إسناد المهمة إلى معلم أو موظف آخر.",
+      )
+      audit(schoolId, actorProfileId, actorRole, "REASSIGN_TASK", false, denied.reasonAr)
+      return@runSafeDbWrite LocalRepositoryResult.Denied(denied)
     }
 
     val now = nowEpochMsProvider()
@@ -264,7 +331,7 @@ class SchoolTaskRepository(
       append(".")
     }
     audit(schoolId, actorProfileId, actorRole, "UPDATE_TASK", true, summary)
-    return LocalRepositoryResult.Success(Unit)
+    LocalRepositoryResult.Success(Unit)
   }
 
   suspend fun updateTaskStatus(
@@ -273,21 +340,35 @@ class SchoolTaskRepository(
     actorProfileId: String,
     taskId: String,
     newStatus: TaskStatus,
-  ): LocalRepositoryResult<Unit> {
+  ): LocalRepositoryResult<Unit> = runSafeDbWrite(operation = "updateTaskStatus") {
     val existing = taskDao.getTaskById(schoolId, taskId)
-      ?: return LocalRepositoryResult.NotFound("المهمة المطلوبة غير موجودة.")
+      ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("المهمة المطلوبة غير موجودة.")
     val assigneeRole = runCatching { SchoolRole.valueOf(existing.assigneeRole) }.getOrDefault(SchoolRole.PRINCIPAL)
-    val creatorRole = runCatching { SchoolRole.valueOf(existing.createdByRole) }.getOrDefault(SchoolRole.PRINCIPAL)
 
-    if (!CalendarTasksPermissionRules.canUpdateTaskStatus(actorRole, assigneeRole, creatorRole)) {
+    if (!CalendarTasksPermissionRules.canUpdateTaskStatusByProfile(
+        actorRole = actorRole,
+        actorProfileId = actorProfileId,
+        assigneeRole = assigneeRole,
+        assigneeProfileId = existing.assigneeProfileId,
+        createdByProfileId = existing.createdByProfileId,
+      )
+    ) {
       val denied = CalendarTasksPermissionRules.denied(
         role = actorRole,
         action = ModuleAction.UPDATE,
         reasonAr = "لا تملك صلاحية تغيير حالة هذه المهمة.",
       )
       audit(schoolId, actorProfileId, actorRole, "TASK_STATUS_CHANGE", false, "${denied.reasonAr} (${existing.title})")
-      return LocalRepositoryResult.Denied(denied)
+      return@runSafeDbWrite LocalRepositoryResult.Denied(denied)
     }
+
+    checkTeacherTaskWriteScope(
+      schoolId = schoolId,
+      actorRole = actorRole,
+      actorProfileId = actorProfileId,
+      action = ModuleAction.UPDATE,
+      academicYearId = existing.academicYearId,
+    )?.let { return@runSafeDbWrite it }
 
     val now = nowEpochMsProvider()
     val oldStatus = runCatching { TaskStatus.valueOf(existing.status) }.getOrDefault(TaskStatus.NEW)
@@ -306,7 +387,7 @@ class SchoolTaskRepository(
       allowed = true,
       summaryAr = "تم تغيير حالة المهمة «${existing.title}» من «${oldStatus.labelAr}» إلى «${newStatus.labelAr}».",
     )
-    return LocalRepositoryResult.Success(Unit)
+    LocalRepositoryResult.Success(Unit)
   }
 
   suspend fun setTaskArchived(
@@ -325,12 +406,14 @@ class SchoolTaskRepository(
       audit(schoolId, actorProfileId, actorRole, "ARCHIVE_TASK", false, denied.reasonAr)
       return LocalRepositoryResult.Denied(denied)
     }
-    val existing = taskDao.getTaskById(schoolId, taskId)
-      ?: return LocalRepositoryResult.NotFound("المهمة المطلوبة غير موجودة.")
-    taskDao.updateTaskArchived(schoolId, taskId, archived, nowEpochMsProvider())
-    val verb = if (archived) "أرشفة" else "استعادة"
-    audit(schoolId, actorProfileId, actorRole, "ARCHIVE_TASK", true, "تمت $verb المهمة «${existing.title}».")
-    return LocalRepositoryResult.Success(Unit)
+    return runSafeDbWrite(operation = "setTaskArchived") {
+      val existing = taskDao.getTaskById(schoolId, taskId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("المهمة المطلوبة غير موجودة.")
+      taskDao.updateTaskArchived(schoolId, taskId, archived, nowEpochMsProvider())
+      val verb = if (archived) "أرشفة" else "استعادة"
+      audit(schoolId, actorProfileId, actorRole, "ARCHIVE_TASK", true, "تمت $verb المهمة «${existing.title}».")
+      LocalRepositoryResult.Success(Unit)
+    }
   }
 
   suspend fun deleteTask(
@@ -348,11 +431,16 @@ class SchoolTaskRepository(
       audit(schoolId, actorProfileId, actorRole, "DELETE_TASK", false, denied.reasonAr)
       return LocalRepositoryResult.Denied(denied)
     }
-    val existing = taskDao.getTaskById(schoolId, taskId)
-      ?: return LocalRepositoryResult.NotFound("المهمة المطلوبة غير موجودة.")
-    taskDao.deleteTask(schoolId, taskId)
-    audit(schoolId, actorProfileId, actorRole, "DELETE_TASK", true, "تم حذف المهمة «${existing.title}» نهائياً.")
-    return LocalRepositoryResult.Success(Unit)
+    return runSafeDbWrite(operation = "deleteTask") {
+      val existing = taskDao.getTaskById(schoolId, taskId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("المهمة المطلوبة غير موجودة.")
+      val deletedRows = taskDao.deleteTask(schoolId, taskId)
+      if (deletedRows == 0) {
+        return@runSafeDbWrite LocalRepositoryResult.NotFound("المهمة المطلوبة غير موجودة.")
+      }
+      audit(schoolId, actorProfileId, actorRole, "DELETE_TASK", true, "تم حذف المهمة «${existing.title}» (${existing.id}) نهائياً.")
+      LocalRepositoryResult.Success(Unit)
+    }
   }
 
   suspend fun dismissTaskReminder(
@@ -360,23 +448,65 @@ class SchoolTaskRepository(
     actorRole: SchoolRole,
     actorProfileId: String,
     taskId: String,
-  ): LocalRepositoryResult<Unit> {
+  ): LocalRepositoryResult<Unit> = runSafeDbWrite(operation = "dismissTaskReminder") {
     val existing = taskDao.getTaskById(schoolId, taskId)
-      ?: return LocalRepositoryResult.NotFound("المهمة المطلوبة غير موجودة.")
-    val canSee = CalendarTasksPermissionRules.canViewAllSchoolTasks(actorRole) ||
-      existing.assigneeRole == actorRole.name ||
-      existing.createdByRole == actorRole.name
+      ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("المهمة المطلوبة غير موجودة.")
+    val canSee = CalendarTasksPermissionRules.canAccessTaskByProfile(
+      actorRole = actorRole,
+      actorProfileId = actorProfileId,
+      assigneeProfileId = existing.assigneeProfileId,
+      createdByProfileId = existing.createdByProfileId,
+    )
     if (!canSee) {
       val denied = CalendarTasksPermissionRules.denied(
         role = actorRole,
         action = ModuleAction.UPDATE,
         reasonAr = "لا يمكنك إدارة تذكير مهمة خارج نطاق صلاحيتك.",
       )
-      return LocalRepositoryResult.Denied(denied)
+      audit(schoolId, actorProfileId, actorRole, "DISMISS_TASK_REMINDER", false, "${denied.reasonAr} (${existing.title})")
+      return@runSafeDbWrite LocalRepositoryResult.Denied(denied)
     }
+    checkTeacherTaskWriteScope(
+      schoolId = schoolId,
+      actorRole = actorRole,
+      actorProfileId = actorProfileId,
+      action = ModuleAction.UPDATE,
+      academicYearId = existing.academicYearId,
+    )?.let { return@runSafeDbWrite it }
     taskDao.updateReminderDismissed(schoolId, taskId, true, nowEpochMsProvider())
     audit(schoolId, actorProfileId, actorRole, "DISMISS_TASK_REMINDER", true, "تم إغلاق التذكير المحلي للمهمة «${existing.title}».")
-    return LocalRepositoryResult.Success(Unit)
+    LocalRepositoryResult.Success(Unit)
+  }
+
+  private suspend fun checkTeacherTaskWriteScope(
+    schoolId: String,
+    actorRole: SchoolRole,
+    actorProfileId: String,
+    action: ModuleAction,
+    academicYearId: String?,
+  ): LocalRepositoryResult.Denied? {
+    if (actorRole != SchoolRole.TEACHER) return null
+    val scope = TeacherScopeResolver.resolveOrFailClosed(
+      resolver = teacherScopeResolver,
+      schoolId = schoolId,
+      actorRole = actorRole,
+      actorProfileId = actorProfileId,
+      requestedAcademicYearId = academicYearId,
+    )
+    val denied = when (scope) {
+      is TeacherScope.EmptyBlockedScope ->
+        TeacherScopeResolver.toDenied(SchoolModule.CALENDAR_TASKS, action, scope)
+      is TeacherScope.Scoped -> if (!scope.canWrite) {
+        TeacherScopeResolver.toReadOnlyDenied(SchoolModule.CALENDAR_TASKS, action)
+      } else null
+      is TeacherScope.FullSchoolScope,
+      is TeacherScope.RoleWithoutTeacherScope -> null
+    }
+    if (denied != null) {
+      audit(schoolId, actorProfileId, actorRole, "TEACHER_SCOPE_DENIED_${action.name}", false, denied.reasonAr)
+      return LocalRepositoryResult.Denied(denied)
+    }
+    return null
   }
 
   private suspend fun LocalSchoolDao.getStaffProfileByRoleOrId(schoolId: String, profileId: String) =
@@ -390,18 +520,20 @@ class SchoolTaskRepository(
     allowed: Boolean,
     summaryAr: String,
   ) {
-    schoolDao.insertAuditLog(
-      LocalAuditLogEntity(
-        id = "audit_${UUID.randomUUID().toString().take(12)}",
-        schoolId = schoolId,
-        actorProfileId = actorProfileId,
-        actorRole = actorRole.name,
-        module = SchoolModule.CALENDAR_TASKS.name,
-        action = action,
-        allowed = allowed,
-        summaryAr = summaryAr,
-        createdAtEpochMs = nowEpochMsProvider(),
-      ),
-    )
+    safeAuditWrite(operation = "taskAudit:$action") {
+      schoolDao.insertAuditLog(
+        LocalAuditLogEntity(
+          id = "audit_${UUID.randomUUID().toString().take(12)}",
+          schoolId = schoolId,
+          actorProfileId = actorProfileId,
+          actorRole = actorRole.name,
+          module = SchoolModule.CALENDAR_TASKS.name,
+          action = action,
+          allowed = allowed,
+          summaryAr = summaryAr,
+          createdAtEpochMs = nowEpochMsProvider(),
+        ),
+      )
+    }
   }
 }

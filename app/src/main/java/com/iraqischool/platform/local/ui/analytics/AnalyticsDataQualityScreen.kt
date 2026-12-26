@@ -20,9 +20,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.VerifiedUser
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -44,10 +44,15 @@ import com.iraqischool.platform.local.model.IqdMoneyUtils
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
 import com.iraqischool.platform.ui.arabicLabel
+import com.iraqischool.platform.ui.components.DomainSectionHeader
+import com.iraqischool.platform.ui.components.FeedbackBannerCard
+import com.iraqischool.platform.ui.components.GamifiedEmptyState
 import com.iraqischool.platform.ui.components.PlatformTopBar
 import com.iraqischool.platform.ui.components.RoleBadgePill
-import com.iraqischool.platform.ui.components.SectionHeader
 import com.iraqischool.platform.ui.components.SecurityNoticeCard
+import com.iraqischool.platform.ui.components.StandardErrorState
+import com.iraqischool.platform.ui.components.StandardLoadingState
+import com.iraqischool.platform.ui.theme.IraqiThemeTokens
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -58,6 +63,7 @@ fun AnalyticsDataQualityScreen(
   viewModel: AnalyticsDataQualityViewModel,
 ) {
   BackHandler(onBack = onBackClick)
+  val domain = IraqiThemeTokens.domainColors.oversightAnalytics
 
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
@@ -69,8 +75,11 @@ fun AnalyticsDataQualityScreen(
       contentAlignment = Alignment.TopCenter,
     ) {
       when {
-        state.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-        state.deniedMessageAr != null || state.snapshot == null -> {
+        state.isLoading -> StandardLoadingState(
+          message = "جارٍ تحميل التحليلات وجودة البيانات…",
+          modifier = Modifier.align(Alignment.Center),
+        )
+        state.deniedMessageAr != null -> {
           Column(
             modifier = Modifier.fillMaxSize().widthIn(max = 640.dp).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -78,12 +87,28 @@ fun AnalyticsDataQualityScreen(
             PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR)
             SecurityNoticeCard(
               icon = Icons.Outlined.Lock,
-              text = state.deniedMessageAr ?: "لا تملك صلاحية عرض التحليلات وجودة البيانات.",
+              text = state.deniedMessageAr,
             )
             OutlinedButton(
               onClick = onBackClick,
               modifier = Modifier.fillMaxWidth().height(48.dp).testTag("analytics_denied_back"),
             ) { Text("العودة إلى لوحة المنصة") }
+          }
+        }
+        state.snapshot == null -> {
+          Column(
+            modifier = Modifier.fillMaxSize().widthIn(max = 640.dp).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR)
+            FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner)
+            StandardErrorState(
+              title = "تعذّر تحميل بيانات التحليلات",
+              message = "لم تكتمل قراءة المؤشرات الحية وجودة البيانات. تحقّق من رسالة التنبيه أعلاه أو عُد إلى لوحة المنصة ثم أعد المحاولة.",
+              retryLabel = "العودة إلى لوحة المنصة",
+              onRetry = onBackClick,
+              modifier = Modifier.testTag("analytics_load_error_state"),
+            )
           }
         }
         else -> {
@@ -106,6 +131,7 @@ fun AnalyticsDataQualityScreen(
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
               item { PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR) }
+              item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
 
               item {
                 QualityScoreHeaderCard(
@@ -129,10 +155,40 @@ fun AnalyticsDataQualityScreen(
 
               when (state.activeTab) {
                 AnalyticsTab.METRICS -> {
+                  val visibleMetricsCount = listOfNotNull(
+                    snap.schoolStructure,
+                    snap.teachers,
+                    snap.students,
+                    snap.attendance,
+                    snap.grades,
+                    snap.tasksEvents,
+                    snap.financial,
+                    snap.educationalTools,
+                    snap.digitalOffice,
+                  ).size
+                  item {
+                    DomainSectionHeader(
+                      title = "المؤشرات الحية حسب القسم",
+                      subtitle = "تُعرض الأقسام المسموح بها فقط وفق صلاحيات دورك الحالي.",
+                      domainPalette = domain,
+                      icon = Icons.Outlined.Analytics,
+                      trailingCountLabel = "$visibleMetricsCount قسم",
+                    )
+                  }
+                  if (visibleMetricsCount == 0) {
+                    item {
+                      GamifiedEmptyState(
+                        title = "لا توجد مؤشرات متاحة حالياً",
+                        description = "لا تتوفر أقسام قابلة للعرض ضمن صلاحيات دورك الحالي.",
+                        icon = Icons.Outlined.Analytics,
+                        domainPalette = domain,
+                      )
+                    }
+                  }
                   snap.schoolStructure?.let { m ->
                     item {
                       MetricSectionCard(
-                        title = "هيكل المدرسة (القسم 1)",
+                        title = "هيكل المدرسة",
                         testTag = "analytics_card_school",
                         rows = listOf(
                           "الأعوام الدراسية" to "${m.academicYearsCount}",
@@ -148,7 +204,7 @@ fun AnalyticsDataQualityScreen(
                   snap.teachers?.let { m ->
                     item {
                       MetricSectionCard(
-                        title = "المعلمون والإسنادات (القسم 2)",
+                        title = "المعلمون والإسنادات",
                         testTag = "analytics_card_teachers",
                         rows = listOf(
                           "إجمالي المعلمين" to "${m.totalTeachers}",
@@ -164,7 +220,7 @@ fun AnalyticsDataQualityScreen(
                   snap.students?.let { m ->
                     item {
                       MetricSectionCard(
-                        title = "الطلاب (القسم 3)",
+                        title = "الطلاب",
                         testTag = "analytics_card_students",
                         rows = listOf(
                           "إجمالي الطلاب" to "${m.totalStudents}",
@@ -180,7 +236,7 @@ fun AnalyticsDataQualityScreen(
                   snap.attendance?.let { m ->
                     item {
                       MetricSectionCard(
-                        title = "الحضور والغياب (القسم 4)",
+                        title = "الحضور والغياب",
                         testTag = "analytics_card_attendance",
                         rows = listOf(
                           "إجمالي سجلات الحضور" to "${m.totalRecords}",
@@ -194,7 +250,7 @@ fun AnalyticsDataQualityScreen(
                   snap.grades?.let { m ->
                     item {
                       MetricSectionCard(
-                        title = "الدرجات والامتحانات (القسم 5)",
+                        title = "الدرجات والامتحانات",
                         testTag = "analytics_card_grades",
                         rows = listOf(
                           "الامتحانات النشطة" to "${m.totalExams}",
@@ -209,7 +265,7 @@ fun AnalyticsDataQualityScreen(
                   snap.tasksEvents?.let { m ->
                     item {
                       MetricSectionCard(
-                        title = "التقويم والمهام (القسم 6)",
+                        title = "التقويم والمهام",
                         testTag = "analytics_card_tasks",
                         rows = listOf(
                           "الأحداث النشطة" to "${m.activeEvents}",
@@ -223,7 +279,7 @@ fun AnalyticsDataQualityScreen(
                   snap.financial?.let { f ->
                     item {
                       MetricSectionCard(
-                        title = "الإدارة المالية الحصرية للمدير (القسم 7)",
+                        title = "الإدارة المالية الحصرية للمدير",
                         testTag = "analytics_card_finance",
                         rows = listOf(
                           "إجمالي الإيرادات المرحلة" to IqdMoneyUtils.formatIqd(f.totalRevenueIqd),
@@ -239,7 +295,7 @@ fun AnalyticsDataQualityScreen(
                   snap.educationalTools?.let { m ->
                     item {
                       MetricSectionCard(
-                        title = "الأدوات التعليمية (القسم 8)",
+                        title = "الأدوات التعليمية",
                         testTag = "analytics_card_edu",
                         rows = listOf(
                           "خطط الدروس" to "${m.lessonPlansCount}",
@@ -260,7 +316,7 @@ fun AnalyticsDataQualityScreen(
                     }
                     item {
                       MetricSectionCard(
-                        title = "مكتب المدرسة الرقمي (القسم 9)",
+                        title = "مكتب المدرسة الرقمي",
                         testTag = "analytics_card_office",
                         rows = rows,
                       )
@@ -269,9 +325,12 @@ fun AnalyticsDataQualityScreen(
                 }
                 AnalyticsTab.DATA_QUALITY -> {
                   item {
-                    SectionHeader(
-                      title = "نتائج فحص نقص واتساق البيانات (${state.filteredIssues.size})",
+                    DomainSectionHeader(
+                      title = "نتائج فحص نقص واتساق البيانات",
                       subtitle = "محسوبة لحظياً من الجداول المرجعية دون جداول لقطات مكررة.",
+                      domainPalette = domain,
+                      icon = Icons.Outlined.VerifiedUser,
+                      trailingCountLabel = "${state.filteredIssues.size} ملاحظة",
                     )
                   }
                   item {
@@ -294,9 +353,23 @@ fun AnalyticsDataQualityScreen(
                   }
                   if (state.filteredIssues.isEmpty()) {
                     item {
-                      SecurityNoticeCard(
+                      GamifiedEmptyState(
+                        title = if (state.selectedSeverity != null) {
+                          "لا توجد ملاحظات بهذه الخطورة"
+                        } else {
+                          "جودة البيانات سليمة ضمن صلاحياتك"
+                        },
+                        description = if (state.selectedSeverity != null) {
+                          "جرّب عرض جميع مستويات الخطورة لمراجعة كامل نتائج الفحص."
+                        } else {
+                          "لم يتم رصد أي مشاكل جودة بيانات مطابقة ضمن صلاحيات دورك الحالي."
+                        },
                         icon = Icons.Outlined.VerifiedUser,
-                        text = "لم يتم رصد أي مشاكل جودة بيانات مطابقة ضمن صلاحيات دورك الحالي.",
+                        domainPalette = domain,
+                        actionLabel = if (state.selectedSeverity != null) "عرض كل المستويات" else null,
+                        onActionClick = if (state.selectedSeverity != null) {
+                          { viewModel.selectSeverity(null) }
+                        } else null,
                       )
                     }
                   } else {

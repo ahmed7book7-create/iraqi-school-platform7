@@ -29,6 +29,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -680,7 +681,7 @@ class LocalSchoolDatabaseAndMigrationTest {
   }
 
   @Test
-  fun `exported Room schema 6 json contains all 25 tables and v7 DB mismatch throws instead of wiping data`() {
+  fun `exported Room schema 6 json contains all 25 tables and v8 DB mismatch throws instead of wiping data`() {
     val schema6File = File(
       "schemas/com.iraqischool.platform.local.data.db.LocalSchoolDatabase/6.json"
     ).takeIf { it.exists() }
@@ -725,28 +726,198 @@ class LocalSchoolDatabaseAndMigrationTest {
       tableNames,
     )
 
-    val v7File = tempFolder.newFile("future_version_v7.db")
-    val v7Raw = SQLiteDatabase.openOrCreateDatabase(v7File, null)
-    v7Raw.execSQL("CREATE TABLE future_table (id TEXT PRIMARY KEY)")
-    v7Raw.execSQL("INSERT INTO future_table VALUES ('keep_v7')")
-    v7Raw.version = 7
-    v7Raw.close()
+    val v8File = tempFolder.newFile("future_version_v8.db")
+    val v8Raw = SQLiteDatabase.openOrCreateDatabase(v8File, null)
+    v8Raw.execSQL("CREATE TABLE future_table (id TEXT PRIMARY KEY)")
+    v8Raw.execSQL("INSERT INTO future_table VALUES ('keep_v8')")
+    v8Raw.version = 8
+    v8Raw.close()
 
-    val mismatchDb = openDiskDb(v7File.absolutePath)
+    val mismatchDb = openDiskDb(v8File.absolutePath)
     try {
       runBlocking { mismatchDb.localSchoolDao().countSchools() }
-      fail("Opening a v7 DB with v6 LocalSchoolDatabase without migration must throw instead of destructively wiping data")
+      fail("Opening a v8 DB with v7 LocalSchoolDatabase without migration must throw instead of destructively wiping data")
     } catch (_: IllegalStateException) {
       // Expected: NO fallbackToDestructiveMigration() configured
     } finally {
       if (mismatchDb.isOpen) mismatchDb.close()
     }
 
-    val checkRaw = SQLiteDatabase.openDatabase(v7File.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+    val checkRaw = SQLiteDatabase.openDatabase(v8File.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
     checkRaw.rawQuery("SELECT id FROM future_table", null).use { c ->
       assertTrue(c.moveToFirst())
-      assertEquals("keep_v7", c.getString(0))
+      assertEquals("keep_v8", c.getString(0))
     }
     checkRaw.close()
+  }
+
+  @Test
+  fun `exported Room schema 6 json migrates to v7 via real MIGRATION_6_7 preserving all rows and enforcing FKs without speculative linking`() {
+    val schema6File = File(
+      "schemas/com.iraqischool.platform.local.data.db.LocalSchoolDatabase/6.json"
+    ).takeIf { it.exists() }
+      ?: File("app/schemas/com.iraqischool.platform.local.data.db.LocalSchoolDatabase/6.json")
+    val schema7File = File(
+      "schemas/com.iraqischool.platform.local.data.db.LocalSchoolDatabase/7.json"
+    ).takeIf { it.exists() }
+      ?: File("app/schemas/com.iraqischool.platform.local.data.db.LocalSchoolDatabase/7.json")
+
+    assertTrue("6.json must exist at ${schema6File.absolutePath}", schema6File.exists())
+    assertTrue("7.json must exist at ${schema7File.absolutePath}", schema7File.exists())
+
+    val db6Obj = JSONObject(schema6File.readText()).getJSONObject("database")
+    val entities6 = db6Obj.getJSONArray("entities")
+    assertEquals(25, entities6.length())
+
+    val sqliteFile = tempFolder.newFile("migration_real_6_to_7.db")
+    val rawDb = SQLiteDatabase.openOrCreateDatabase(sqliteFile, null)
+    rawDb.execSQL("PRAGMA foreign_keys = ON")
+    for (i in 0 until entities6.length()) {
+      val entity = entities6.getJSONObject(i)
+      val tableName = entity.getString("tableName")
+      rawDb.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", tableName))
+      val indices = entity.optJSONArray("indices")
+      if (indices != null) {
+        for (j in 0 until indices.length()) {
+          rawDb.execSQL(indices.getJSONObject(j).getString("createSql").replace("\${TABLE_NAME}", tableName))
+        }
+      }
+    }
+
+    // Seed realistic v6 rows across all tables referenced by P3.2.1 requirements
+    rawDb.execSQL("INSERT INTO local_schools VALUES ('s6', 'IRQ-6', 'مدرسة ترحيل P3.2.1', 'بغداد', 'الكرخ', 'تربية الكرخ', 'MIXED', 'مدير 6', 1, 1, 1000, 1000)")
+    rawDb.execSQL("INSERT INTO local_academic_years VALUES ('y6', 's6', '2025-2026', '2025-09-21', '2026-06-15', 1, 0, 1000)")
+    rawDb.execSQL("INSERT INTO local_staff_profiles VALUES ('p6_principal', 's6', 'PRINCIPAL', 'مدير 6', 'مدير', 1, 1, 1000, 1000)")
+    // Legacy TEACHER profile whose displayName matches fullName identically — MUST remain unlinked after migration!
+    rawDb.execSQL("INSERT INTO local_staff_profiles VALUES ('p6_teacher_legacy', 's6', 'TEACHER', 'أ. علي الحسيني (تجريبي)', 'مدرس رياضيات', 1, 1, 1001, 1001)")
+    rawDb.execSQL("INSERT INTO local_grade_levels VALUES ('g6', 's6', 'الأول المتوسط', 'INTERMEDIATE', 1, 0, 1000, 1000)")
+    rawDb.execSQL("INSERT INTO local_sections VALUES ('sec6', 's6', 'y6', 'g6', 'أ', 30, '201', 0, 1000, 1000)")
+    rawDb.execSQL("INSERT INTO local_subjects VALUES ('sub6', 's6', 'الرياضيات', 'MATH', 5, 0, 1000, 1000)")
+    rawDb.execSQL("INSERT INTO local_teachers VALUES ('t6_01', 's6', 'TCH-6-01', 'أ. علي الحسيني (تجريبي)', 'رياضيات', '0770', 't@example.invalid', '2020-01-01', 'ACTIVE', 0, 1, 1000, 1000)")
+    rawDb.execSQL("INSERT INTO local_teacher_assignments VALUES ('asg6_01', 's6', 'y6', 't6_01', 'sec6', 'sub6', 5, 1000)")
+    rawDb.execSQL(
+      """
+      INSERT INTO local_school_tasks (
+        id, schoolId, academicYearId, title, description, assigneeProfileId, assigneeRole,
+        createdDateIso, dueDateIso, dueTimeHm, priority, status, reminderMinutesBefore,
+        reminderDismissed, isArchived, completedAtEpochMs, createdByProfileId, createdByRole,
+        isDemoData, createdAtEpochMs, updatedAtEpochMs
+      ) VALUES (
+        'task6_01', 's6', 'y6', 'مهمة محفوظة', 'تفاصيل', 'p6_teacher_legacy', 'TEACHER',
+        '2026-12-20', '2026-12-25', NULL, 'HIGH', 'OPEN', NULL,
+        0, 0, NULL, 'p6_principal', 'PRINCIPAL',
+        1, 1000, 1000
+      )
+      """.trimIndent(),
+    )
+    rawDb.execSQL("INSERT INTO local_office_documents VALUES ('doc6_01', 's6', 'y6', 'IN-6-001', 'INCOMING', 'كتاب محفوظ', 'نص', 'المديرية', '2026-12-20', NULL, 'NORMAL', 'DRAFT', 'p6_teacher_legacy', 0, 0, 1, 'p6_principal', 'PRINCIPAL', NULL, NULL, NULL, 1000, 1000)")
+
+    val setupQueries = db6Obj.optJSONArray("setupQueries")
+    if (setupQueries != null) {
+      for (i in 0 until setupQueries.length()) rawDb.execSQL(setupQueries.getString(i))
+    }
+    rawDb.version = 6
+    rawDb.close()
+
+    val migratedDb = openDiskDb(sqliteFile.absolutePath)
+    runBlocking {
+      val sqlDb = migratedDb.openHelper.writableDatabase
+
+      // 1. All v6 rows preserved intact
+      assertEquals(2, migratedDb.localSchoolDao().countStaffProfiles("s6"))
+      assertEquals("أ. علي الحسيني (تجريبي)", migratedDb.localSchoolDao().getStaffProfileById("s6", "p6_teacher_legacy")?.displayName)
+      assertEquals(1, migratedDb.teacherDao().countTeachers("s6"))
+      assertEquals("t6_01", migratedDb.teacherDao().getTeacherById("s6", "t6_01")?.id)
+      assertEquals(1, migratedDb.teacherDao().countAssignmentsForTeacher("s6", "t6_01"))
+      assertEquals(1, migratedDb.schoolTaskDao().countTasks("s6"))
+      assertEquals(1, migratedDb.digitalOfficeDao().countDocuments("s6"))
+
+      // 2. Legacy TEACHER profile MUST remain unlinked (zero speculative displayName matching!)
+      assertEquals(0, migratedDb.localSchoolDao().countTeacherLinks("s6"))
+      assertNull(migratedDb.localSchoolDao().getTeacherLinkByProfileId("s6", "p6_teacher_legacy"))
+
+      // 3. PRAGMA foreign_keys = ON and zero FK violations
+      sqlDb.query("PRAGMA foreign_keys").use { c ->
+        assertTrue(c.moveToFirst())
+        assertEquals(1, c.getInt(0))
+      }
+      sqlDb.query("PRAGMA foreign_key_check").use { c ->
+        assertEquals(0, c.count)
+      }
+
+      // 4. Exported 7.json has 26 tables and non-unique index on local_staff_profiles(schoolId, roleName)
+      val db7Obj = JSONObject(schema7File.readText()).getJSONObject("database")
+      assertEquals(7, db7Obj.getInt("version"))
+      assertEquals(26, db7Obj.getJSONArray("entities").length())
+      var foundNonUniqueIdx = false
+      sqlDb.query("PRAGMA index_list(`local_staff_profiles`)").use { c ->
+        while (c.moveToNext()) {
+          if (c.getString(1) == "index_local_staff_profiles_schoolId_roleName") {
+            assertEquals("index_local_staff_profiles_schoolId_roleName must be non-unique after MIGRATION_6_7", 0, c.getInt(2))
+            foundNonUniqueIdx = true
+          }
+        }
+      }
+      assertTrue("Non-unique index_local_staff_profiles_schoolId_roleName must exist after MIGRATION_6_7", foundNonUniqueIdx)
+
+      // 5. Inserting a SECOND TEACHER profile in the same school now succeeds
+      migratedDb.localSchoolDao().insertStaffProfile(
+        com.iraqischool.platform.local.data.db.LocalStaffProfileEntity(
+          id = "p6_teacher_second",
+          schoolId = "s6",
+          roleName = "TEACHER",
+          displayName = "معلم ثانٍ تجريبي",
+          jobTitleAr = "مدرس لغة عربية",
+          isActive = true,
+          isDemoData = true,
+          createdAtEpochMs = 2000L,
+          updatedAtEpochMs = 2000L,
+        ),
+      )
+      assertEquals(2, migratedDb.localSchoolDao().countStaffProfilesByRole("s6", "TEACHER"))
+
+      // 6. Orphan links rejected by FK constraints
+      fun assertInsertRejected(label: String, sql: String) {
+        var rejected = false
+        try {
+          sqlDb.execSQL(sql)
+        } catch (_: Exception) {
+          rejected = true
+        }
+        assertTrue(label, rejected)
+      }
+      assertInsertRejected(
+        "Orphan profileId must be rejected",
+        "INSERT INTO local_staff_teacher_links VALUES ('missing_prof', 's6', 't6_01', NULL, 2000)",
+      )
+      assertInsertRejected(
+        "Orphan teacherId must be rejected",
+        "INSERT INTO local_staff_teacher_links VALUES ('p6_teacher_legacy', 's6', 'missing_tchr', NULL, 2000)",
+      )
+      assertInsertRejected(
+        "Orphan schoolId must be rejected",
+        "INSERT INTO local_staff_teacher_links VALUES ('p6_teacher_legacy', 'missing_school', 't6_01', NULL, 2000)",
+      )
+      assertInsertRejected(
+        "Orphan linkedByProfileId must be rejected",
+        "INSERT INTO local_staff_teacher_links VALUES ('p6_teacher_legacy', 's6', 't6_01', 'missing_actor', 2000)",
+      )
+
+      // 7. Valid explicit link succeeds; duplicate profileId and duplicate teacherId are rejected
+      sqlDb.execSQL("INSERT INTO local_staff_teacher_links VALUES ('p6_teacher_legacy', 's6', 't6_01', 'p6_principal', 2000)")
+      assertInsertRejected(
+        "Duplicate profileId PK must be rejected",
+        "INSERT INTO local_staff_teacher_links VALUES ('p6_teacher_legacy', 's6', 't6_01', NULL, 2001)",
+      )
+      assertInsertRejected(
+        "Duplicate teacherId UNIQUE must be rejected",
+        "INSERT INTO local_staff_teacher_links VALUES ('p6_teacher_second', 's6', 't6_01', NULL, 2001)",
+      )
+
+      sqlDb.query("PRAGMA foreign_key_check").use { c ->
+        assertEquals(0, c.count)
+      }
+    }
+    migratedDb.close()
   }
 }

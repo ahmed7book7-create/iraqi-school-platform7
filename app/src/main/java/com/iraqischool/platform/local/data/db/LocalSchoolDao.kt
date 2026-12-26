@@ -78,11 +78,47 @@ interface LocalSchoolDao {
   @Query("SELECT * FROM local_staff_profiles WHERE schoolId = :schoolId AND id = :profileId LIMIT 1")
   suspend fun getStaffProfileById(schoolId: String, profileId: String): LocalStaffProfileEntity?
 
+  @Query("SELECT * FROM local_staff_profiles WHERE id = :profileId LIMIT 1")
+  suspend fun getStaffProfileByIdAnySchool(profileId: String): LocalStaffProfileEntity?
+
+  @Query("SELECT COUNT(*) FROM local_staff_profiles WHERE schoolId = :schoolId AND roleName = :roleName")
+  suspend fun countStaffProfilesByRole(schoolId: String, roleName: String): Int
+
   @Query("SELECT COUNT(*) FROM local_staff_profiles WHERE schoolId = :schoolId")
   suspend fun countStaffProfiles(schoolId: String): Int
 
   @Insert(onConflict = OnConflictStrategy.ABORT)
+  suspend fun insertStaffProfile(profile: LocalStaffProfileEntity)
+
+  @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertStaffProfiles(profiles: List<LocalStaffProfileEntity>)
+
+  @Query("SELECT * FROM local_staff_teacher_links WHERE schoolId = :schoolId AND profileId = :profileId LIMIT 1")
+  suspend fun getTeacherLinkByProfileId(schoolId: String, profileId: String): LocalStaffTeacherLinkEntity?
+
+  @Query("SELECT * FROM local_staff_teacher_links WHERE profileId = :profileId LIMIT 1")
+  suspend fun getTeacherLinkByProfileIdAnySchool(profileId: String): LocalStaffTeacherLinkEntity?
+
+  @Query("SELECT * FROM local_staff_teacher_links WHERE schoolId = :schoolId AND profileId = :profileId LIMIT 1")
+  fun observeTeacherLinkByProfileId(schoolId: String, profileId: String): Flow<LocalStaffTeacherLinkEntity?>
+
+  @Query("SELECT * FROM local_staff_teacher_links WHERE schoolId = :schoolId AND teacherId = :teacherId LIMIT 1")
+  suspend fun getTeacherLinkByTeacherId(schoolId: String, teacherId: String): LocalStaffTeacherLinkEntity?
+
+  @Query("SELECT * FROM local_staff_teacher_links WHERE teacherId = :teacherId LIMIT 1")
+  suspend fun getTeacherLinkByTeacherIdAnySchool(teacherId: String): LocalStaffTeacherLinkEntity?
+
+  @Query("SELECT * FROM local_staff_teacher_links WHERE schoolId = :schoolId ORDER BY linkedAtEpochMs ASC")
+  fun observeTeacherLinks(schoolId: String): Flow<List<LocalStaffTeacherLinkEntity>>
+
+  @Query("SELECT COUNT(*) FROM local_staff_teacher_links WHERE schoolId = :schoolId")
+  suspend fun countTeacherLinks(schoolId: String): Int
+
+  @Insert(onConflict = OnConflictStrategy.ABORT)
+  suspend fun insertTeacherLink(link: LocalStaffTeacherLinkEntity)
+
+  @Query("DELETE FROM local_staff_teacher_links WHERE schoolId = :schoolId AND profileId = :profileId")
+  suspend fun deleteTeacherLinkByProfileId(schoolId: String, profileId: String): Int
 
   @Query(
     """
@@ -130,4 +166,17 @@ interface LocalSchoolDao {
     insertAuditLog(initialAuditLog)
     return true
   }
+
+  /**
+   * Queries the current, non-archived academic year for [schoolId], or null if none exists.
+   */
+  @Query(
+    """
+    SELECT * FROM local_academic_years
+    WHERE schoolId = :schoolId AND isCurrent = 1 AND isArchived = 0
+    ORDER BY startDateIso DESC
+    LIMIT 1
+    """,
+  )
+  suspend fun getCurrentActiveAcademicYear(schoolId: String): LocalAcademicYearEntity?
 }

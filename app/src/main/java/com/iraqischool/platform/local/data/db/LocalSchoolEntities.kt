@@ -76,7 +76,7 @@ data class LocalAcademicYearEntity(
   ],
   indices = [
     Index(value = ["schoolId"]),
-    Index(value = ["schoolId", "roleName"], unique = true),
+    Index(value = ["schoolId", "roleName"], unique = false),
   ],
 )
 data class LocalStaffProfileEntity(
@@ -89,6 +89,56 @@ data class LocalStaffProfileEntity(
   val isDemoData: Boolean = true,
   val createdAtEpochMs: Long,
   val updatedAtEpochMs: Long,
+)
+
+/**
+ * Explicit 0..1 <-> 0..1 identity link connecting a [LocalStaffProfileEntity] with role `TEACHER`
+ * to a [LocalTeacherEntity] within the same school (P3.2.1, Schema v7).
+ *
+ * Uses a dedicated join table instead of altering `local_staff_profiles` so existing RESTRICT
+ * foreign keys from `local_school_tasks` and `local_office_documents` remain untouched.
+ */
+@Entity(
+  tableName = "local_staff_teacher_links",
+  foreignKeys = [
+    ForeignKey(
+      entity = LocalStaffProfileEntity::class,
+      parentColumns = ["id"],
+      childColumns = ["profileId"],
+      onDelete = ForeignKey.RESTRICT,
+    ),
+    ForeignKey(
+      entity = LocalSchoolEntity::class,
+      parentColumns = ["id"],
+      childColumns = ["schoolId"],
+      onDelete = ForeignKey.RESTRICT,
+    ),
+    ForeignKey(
+      entity = LocalTeacherEntity::class,
+      parentColumns = ["id"],
+      childColumns = ["teacherId"],
+      onDelete = ForeignKey.RESTRICT,
+    ),
+    ForeignKey(
+      entity = LocalStaffProfileEntity::class,
+      parentColumns = ["id"],
+      childColumns = ["linkedByProfileId"],
+      onDelete = ForeignKey.RESTRICT,
+    ),
+  ],
+  indices = [
+    Index(value = ["schoolId"]),
+    Index(value = ["teacherId"], unique = true),
+    Index(value = ["schoolId", "teacherId"]),
+    Index(value = ["linkedByProfileId"]),
+  ],
+)
+data class LocalStaffTeacherLinkEntity(
+  @PrimaryKey val profileId: String,
+  val schoolId: String,
+  val teacherId: String,
+  val linkedByProfileId: String? = null,
+  val linkedAtEpochMs: Long,
 )
 
 /**

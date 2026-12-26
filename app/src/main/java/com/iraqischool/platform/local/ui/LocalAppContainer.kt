@@ -9,6 +9,7 @@ import com.iraqischool.platform.local.data.repository.DigitalOfficeRepository
 import com.iraqischool.platform.local.data.repository.EducationalToolsRepository
 import com.iraqischool.platform.local.data.repository.FinancialRepository
 import com.iraqischool.platform.local.data.repository.GradesExamsRepository
+import com.iraqischool.platform.local.data.repository.LocalDashboardRepository
 import com.iraqischool.platform.local.data.repository.LocalSchoolFoundationRepository
 import com.iraqischool.platform.local.data.repository.SchoolAdminRepository
 import com.iraqischool.platform.local.data.repository.SchoolTaskRepository
@@ -20,7 +21,10 @@ import com.iraqischool.platform.local.data.seed.P23AcademicRecordsDemoSeeder
 import com.iraqischool.platform.local.data.seed.P24CalendarTasksDemoSeeder
 import com.iraqischool.platform.local.data.seed.P25DemoSeeder
 import com.iraqischool.platform.local.data.seed.P26DemoSeeder
+import com.iraqischool.platform.local.data.seed.P32TeacherLinksDemoSeeder
+import com.iraqischool.platform.local.security.TeacherScopeResolver
 import com.iraqischool.platform.local.session.LocalSessionManager
+import com.iraqischool.platform.local.session.LocalUiPreferencesManager
 
 /**
  * Dedicated manual Dependency Injection container for the Local-First layer (P2.1+).
@@ -45,7 +49,16 @@ class LocalAppContainer(context: Context) {
 
   val p26DemoSeeder: P26DemoSeeder = P26DemoSeeder(localDatabase.p26SeedDao())
 
+  val p32TeacherLinksSeeder: P32TeacherLinksDemoSeeder = P32TeacherLinksDemoSeeder(localDatabase)
+
+  val teacherScopeResolver: TeacherScopeResolver = TeacherScopeResolver(
+    schoolDao = localDatabase.localSchoolDao(),
+    teacherDao = localDatabase.teacherDao(),
+  )
+
   val sessionManager: LocalSessionManager = LocalSessionManager(appContext)
+
+  val uiPreferencesManager: LocalUiPreferencesManager = LocalUiPreferencesManager(appContext)
 
   val foundationRepository: LocalSchoolFoundationRepository = LocalSchoolFoundationRepository(
     dao = localDatabase.localSchoolDao(),
@@ -57,6 +70,7 @@ class LocalAppContainer(context: Context) {
     structureDao = localDatabase.schoolStructureDao(),
     teacherDao = localDatabase.teacherDao(),
     studentDao = localDatabase.studentDao(),
+    teacherScopeResolver = teacherScopeResolver,
   )
 
   val teacherRepository: TeacherManagementRepository = TeacherManagementRepository(
@@ -69,6 +83,7 @@ class LocalAppContainer(context: Context) {
     schoolDao = localDatabase.localSchoolDao(),
     structureDao = localDatabase.schoolStructureDao(),
     studentDao = localDatabase.studentDao(),
+    teacherScopeResolver = teacherScopeResolver,
   )
 
   val attendanceRepository: AttendanceRepository = AttendanceRepository(
@@ -76,6 +91,7 @@ class LocalAppContainer(context: Context) {
     structureDao = localDatabase.schoolStructureDao(),
     studentDao = localDatabase.studentDao(),
     attendanceDao = localDatabase.attendanceDao(),
+    teacherScopeResolver = teacherScopeResolver,
   )
 
   val gradesExamsRepository: GradesExamsRepository = GradesExamsRepository(
@@ -83,6 +99,7 @@ class LocalAppContainer(context: Context) {
     structureDao = localDatabase.schoolStructureDao(),
     studentDao = localDatabase.studentDao(),
     gradesDao = localDatabase.gradesExamsDao(),
+    teacherScopeResolver = teacherScopeResolver,
   )
 
   val calendarRepository: CalendarRepository = CalendarRepository(
@@ -90,11 +107,13 @@ class LocalAppContainer(context: Context) {
     structureDao = localDatabase.schoolStructureDao(),
     calendarDao = localDatabase.calendarEventDao(),
     gradesDao = localDatabase.gradesExamsDao(),
+    teacherScopeResolver = teacherScopeResolver,
   )
 
   val schoolTaskRepository: SchoolTaskRepository = SchoolTaskRepository(
     schoolDao = localDatabase.localSchoolDao(),
     taskDao = localDatabase.schoolTaskDao(),
+    teacherScopeResolver = teacherScopeResolver,
   )
 
   val financialRepository: FinancialRepository = FinancialRepository(
@@ -108,6 +127,7 @@ class LocalAppContainer(context: Context) {
     structureDao = localDatabase.schoolStructureDao(),
     studentDao = localDatabase.studentDao(),
     toolsDao = localDatabase.educationalToolsDao(),
+    teacherScopeResolver = teacherScopeResolver,
   )
 
   val digitalOfficeRepository: DigitalOfficeRepository = DigitalOfficeRepository(
@@ -127,5 +147,20 @@ class LocalAppContainer(context: Context) {
     financeDao = localDatabase.financeDao(),
     toolsDao = localDatabase.educationalToolsDao(),
     officeDao = localDatabase.digitalOfficeDao(),
+  )
+
+  val dashboardRepository: LocalDashboardRepository = LocalDashboardRepository(
+    schoolDao = localDatabase.localSchoolDao(),
+    structureDao = localDatabase.schoolStructureDao(),
+    teacherDao = localDatabase.teacherDao(),
+    studentDao = localDatabase.studentDao(),
+    attendanceDao = localDatabase.attendanceDao(),
+    gradesDao = localDatabase.gradesExamsDao(),
+    calendarDao = localDatabase.calendarEventDao(),
+    taskDao = localDatabase.schoolTaskDao(),
+    financeDao = localDatabase.financeDao(),
+    toolsDao = localDatabase.educationalToolsDao(),
+    officeDao = localDatabase.digitalOfficeDao(),
+    teacherScopeResolver = teacherScopeResolver,
   )
 }

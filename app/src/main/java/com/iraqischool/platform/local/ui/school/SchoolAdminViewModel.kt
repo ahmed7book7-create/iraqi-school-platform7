@@ -11,6 +11,8 @@ import com.iraqischool.platform.local.data.repository.SchoolAdminRepository
 import com.iraqischool.platform.local.model.SchoolAdminSnapshot
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.LocalAppContainer
+import com.iraqischool.platform.local.ui.launchSafeMutation
+import com.iraqischool.platform.local.ui.launchSafeObservation
 import com.iraqischool.platform.ui.FeedbackTone
 import com.iraqischool.platform.ui.UserFeedbackBanner
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -20,7 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class SchoolAdminUiState(
   val isLoading: Boolean = true,
@@ -30,6 +32,7 @@ data class SchoolAdminUiState(
   val deniedMessageAr: String? = null,
   val searchQuery: String = "",
   val showArchived: Boolean = false,
+  val isSaving: Boolean = false,
   val banner: UserFeedbackBanner? = null,
 )
 
@@ -42,15 +45,21 @@ class SchoolAdminViewModel(
 
   private val _uiState = MutableStateFlow(SchoolAdminUiState())
   val uiState: StateFlow<SchoolAdminUiState> = _uiState.asStateFlow()
+  private val mutationGuard = AtomicBoolean(false)
 
   init {
-    viewModelScope.launch {
+    launchSafeObservation(
+      operation = "school_admin_observe",
+      onError = { err ->
+        _uiState.update { it.copy(isLoading = false, banner = UserFeedbackBanner(err.userMessageAr, err.tone)) }
+      },
+    ) {
       sessionManager.sessionFlow.flatMapLatest { session ->
         val schoolId = session.activeSchoolId
         if (schoolId.isNullOrBlank()) {
           flowOf(session to null)
         } else {
-          schoolAdminRepo.observeSchoolAdminSnapshot(schoolId, session.activeRole)
+          schoolAdminRepo.observeSchoolAdminSnapshot(schoolId, session.activeRole, session.activeProfileId)
             .let { flow ->
               kotlinx.coroutines.flow.combine(flowOf(session), flow) { s, r -> s to r }
             }
@@ -97,202 +106,183 @@ class SchoolAdminViewModel(
 
   private fun schoolIdOrNull(): String? = _uiState.value.snapshot?.school?.id
 
-  fun updateSchoolProfile(name: String, district: String) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        foundationRepo.updateSchoolProfile(schoolId, state.activeRole, state.activeProfileId, name, district),
-        "تم تحديث بيانات المدرسة بنجاح.",
-      )
-    }
+  fun updateSchoolProfile(
+    name: String,
+    district: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("school_admin_update_profile", "تم تحديث بيانات المدرسة بنجاح.", onSuccess, onFailure) { id, s ->
+    foundationRepo.updateSchoolProfile(id, s.activeRole, s.activeProfileId, name, district)
   }
 
-  fun addAcademicYear(label: String, startIso: String, endIso: String) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        foundationRepo.addAcademicYear(schoolId, state.activeRole, state.activeProfileId, label, startIso, endIso),
-        "تمت إضافة العام الدراسي بنجاح.",
-      )
-    }
+  fun addAcademicYear(
+    label: String,
+    startIso: String,
+    endIso: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("school_admin_add_year", "تمت إضافة العام الدراسي بنجاح.", onSuccess, onFailure) { id, s ->
+    foundationRepo.addAcademicYear(id, s.activeRole, s.activeProfileId, label, startIso, endIso)
   }
 
-  fun setCurrentYear(yearId: String) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.setCurrentAcademicYear(schoolId, state.activeRole, state.activeProfileId, yearId),
-        "تم تفعيل العام الدراسي المحدد.",
-      )
+  fun setCurrentYear(yearId: String) =
+    runMutation("school_admin_set_current_year", "تم تفعيل العام الدراسي المحدد.") { id, s ->
+      schoolAdminRepo.setCurrentAcademicYear(id, s.activeRole, s.activeProfileId, yearId)
     }
+
+  fun setYearArchived(yearId: String, archived: Boolean) =
+    runMutation(
+      "school_admin_archive_year",
+      if (archived) "تمت أرشفة العام الدراسي." else "تمت استعادة العام الدراسي.",
+    ) { id, s ->
+      schoolAdminRepo.setAcademicYearArchived(id, s.activeRole, s.activeProfileId, yearId, archived)
+    }
+
+  fun deleteYear(
+    yearId: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) =
+    runMutation("school_admin_delete_year", "تم حذف العام الدراسي.", onSuccess, onFailure) { id, s ->
+      schoolAdminRepo.deleteAcademicYear(id, s.activeRole, s.activeProfileId, yearId)
+    }
+
+  fun createGradeLevel(
+    nameAr: String,
+    stageType: SchoolStageType,
+    sortOrder: Int,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("school_admin_create_grade", "تمت إضافة الصف الدراسي.", onSuccess, onFailure) { id, s ->
+    schoolAdminRepo.createGradeLevel(id, s.activeRole, s.activeProfileId, nameAr, stageType, sortOrder)
   }
 
-  fun setYearArchived(yearId: String, archived: Boolean) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.setAcademicYearArchived(schoolId, state.activeRole, state.activeProfileId, yearId, archived),
-        if (archived) "تمت أرشفة العام الدراسي." else "تمت استعادة العام الدراسي.",
-      )
-    }
+  fun updateGradeLevel(
+    id: String,
+    nameAr: String,
+    stageType: SchoolStageType,
+    sortOrder: Int,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("school_admin_update_grade", "تم تعديل الصف الدراسي.", onSuccess, onFailure) { schoolId, s ->
+    schoolAdminRepo.updateGradeLevel(schoolId, s.activeRole, s.activeProfileId, id, nameAr, stageType, sortOrder)
   }
 
-  fun deleteYear(yearId: String) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.deleteAcademicYear(schoolId, state.activeRole, state.activeProfileId, yearId),
-        "تم حذف العام الدراسي.",
-      )
+  fun setGradeArchived(id: String, archived: Boolean) =
+    runMutation(
+      "school_admin_archive_grade",
+      if (archived) "تمت أرشفة الصف." else "تمت استعادة الصف.",
+    ) { schoolId, s ->
+      schoolAdminRepo.setGradeLevelArchived(schoolId, s.activeRole, s.activeProfileId, id, archived)
     }
+
+  fun deleteGradeLevel(
+    id: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) =
+    runMutation("school_admin_delete_grade", "تم حذف الصف الدراسي.", onSuccess, onFailure) { schoolId, s ->
+      schoolAdminRepo.deleteGradeLevel(schoolId, s.activeRole, s.activeProfileId, id)
+    }
+
+  fun createSection(
+    yearId: String,
+    gradeId: String,
+    nameAr: String,
+    capacity: Int,
+    roomLabel: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("school_admin_create_section", "تمت إضافة الشعبة الدراسية.", onSuccess, onFailure) { schoolId, s ->
+    schoolAdminRepo.createSection(schoolId, s.activeRole, s.activeProfileId, yearId, gradeId, nameAr, capacity, roomLabel)
   }
 
-  fun createGradeLevel(nameAr: String, stageType: SchoolStageType, sortOrder: Int) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.createGradeLevel(schoolId, state.activeRole, state.activeProfileId, nameAr, stageType, sortOrder),
-        "تمت إضافة الصف الدراسي.",
-      )
-    }
+  fun updateSection(
+    id: String,
+    nameAr: String,
+    capacity: Int,
+    roomLabel: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("school_admin_update_section", "تم تعديل بيانات الشعبة.", onSuccess, onFailure) { schoolId, s ->
+    schoolAdminRepo.updateSection(schoolId, s.activeRole, s.activeProfileId, id, nameAr, capacity, roomLabel)
   }
 
-  fun updateGradeLevel(id: String, nameAr: String, stageType: SchoolStageType, sortOrder: Int) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.updateGradeLevel(schoolId, state.activeRole, state.activeProfileId, id, nameAr, stageType, sortOrder),
-        "تم تعديل الصف الدراسي.",
-      )
+  fun setSectionArchived(id: String, archived: Boolean) =
+    runMutation(
+      "school_admin_archive_section",
+      if (archived) "تمت أرشفة الشعبة." else "تمت استعادة الشعبة.",
+    ) { schoolId, s ->
+      schoolAdminRepo.setSectionArchived(schoolId, s.activeRole, s.activeProfileId, id, archived)
     }
+
+  fun deleteSection(
+    id: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) =
+    runMutation("school_admin_delete_section", "تم حذف الشعبة الدراسية.", onSuccess, onFailure) { schoolId, s ->
+      schoolAdminRepo.deleteSection(schoolId, s.activeRole, s.activeProfileId, id)
+    }
+
+  fun createSubject(
+    nameAr: String,
+    code: String,
+    weeklyHours: Int,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("school_admin_create_subject", "تمت إضافة المادة الدراسية.", onSuccess, onFailure) { schoolId, s ->
+    schoolAdminRepo.createSubject(schoolId, s.activeRole, s.activeProfileId, nameAr, code, weeklyHours)
   }
 
-  fun setGradeArchived(id: String, archived: Boolean) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.setGradeLevelArchived(schoolId, state.activeRole, state.activeProfileId, id, archived),
-        if (archived) "تمت أرشفة الصف." else "تمت استعادة الصف.",
-      )
-    }
+  fun updateSubject(
+    id: String,
+    nameAr: String,
+    code: String,
+    weeklyHours: Int,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("school_admin_update_subject", "تم تعديل المادة الدراسية.", onSuccess, onFailure) { schoolId, s ->
+    schoolAdminRepo.updateSubject(schoolId, s.activeRole, s.activeProfileId, id, nameAr, code, weeklyHours)
   }
 
-  fun deleteGradeLevel(id: String) {
+  fun setSubjectArchived(id: String, archived: Boolean) =
+    runMutation(
+      "school_admin_archive_subject",
+      if (archived) "تمت أرشفة المادة." else "تمت استعادة المادة.",
+    ) { schoolId, s ->
+      schoolAdminRepo.setSubjectArchived(schoolId, s.activeRole, s.activeProfileId, id, archived)
+    }
+
+  fun deleteSubject(
+    id: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) =
+    runMutation("school_admin_delete_subject", "تم حذف المادة الدراسية.", onSuccess, onFailure) { schoolId, s ->
+      schoolAdminRepo.deleteSubject(schoolId, s.activeRole, s.activeProfileId, id)
+    }
+
+  private fun <T> runMutation(
+    operation: String,
+    successMessage: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+    block: suspend (schoolId: String, state: SchoolAdminUiState) -> LocalRepositoryResult<T>,
+  ) {
     val schoolId = schoolIdOrNull() ?: return
     val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.deleteGradeLevel(schoolId, state.activeRole, state.activeProfileId, id),
-        "تم حذف الصف الدراسي.",
-      )
+    launchSafeMutation(
+      operation = operation,
+      inFlightGuard = mutationGuard,
+      successMessage = successMessage,
+      onSavingChanged = { saving -> _uiState.update { it.copy(isSaving = saving) } },
+      onBanner = { banner -> _uiState.update { it.copy(banner = banner) } },
+      onSuccess = { onSuccess() },
+      onFailure = onFailure,
+    ) {
+      block(schoolId, state)
     }
-  }
-
-  fun createSection(yearId: String, gradeId: String, nameAr: String, capacity: Int, roomLabel: String) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.createSection(schoolId, state.activeRole, state.activeProfileId, yearId, gradeId, nameAr, capacity, roomLabel),
-        "تمت إضافة الشعبة الدراسية.",
-      )
-    }
-  }
-
-  fun updateSection(id: String, nameAr: String, capacity: Int, roomLabel: String) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.updateSection(schoolId, state.activeRole, state.activeProfileId, id, nameAr, capacity, roomLabel),
-        "تم تعديل بيانات الشعبة.",
-      )
-    }
-  }
-
-  fun setSectionArchived(id: String, archived: Boolean) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.setSectionArchived(schoolId, state.activeRole, state.activeProfileId, id, archived),
-        if (archived) "تمت أرشفة الشعبة." else "تمت استعادة الشعبة.",
-      )
-    }
-  }
-
-  fun deleteSection(id: String) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.deleteSection(schoolId, state.activeRole, state.activeProfileId, id),
-        "تم حذف الشعبة الدراسية.",
-      )
-    }
-  }
-
-  fun createSubject(nameAr: String, code: String, weeklyHours: Int) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.createSubject(schoolId, state.activeRole, state.activeProfileId, nameAr, code, weeklyHours),
-        "تمت إضافة المادة الدراسية.",
-      )
-    }
-  }
-
-  fun updateSubject(id: String, nameAr: String, code: String, weeklyHours: Int) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.updateSubject(schoolId, state.activeRole, state.activeProfileId, id, nameAr, code, weeklyHours),
-        "تم تعديل المادة الدراسية.",
-      )
-    }
-  }
-
-  fun setSubjectArchived(id: String, archived: Boolean) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.setSubjectArchived(schoolId, state.activeRole, state.activeProfileId, id, archived),
-        if (archived) "تمت أرشفة المادة." else "تمت استعادة المادة.",
-      )
-    }
-  }
-
-  fun deleteSubject(id: String) {
-    val schoolId = schoolIdOrNull() ?: return
-    val state = _uiState.value
-    viewModelScope.launch {
-      handleResult(
-        schoolAdminRepo.deleteSubject(schoolId, state.activeRole, state.activeProfileId, id),
-        "تم حذف المادة الدراسية.",
-      )
-    }
-  }
-
-  private fun <T> handleResult(result: LocalRepositoryResult<T>, successMessage: String) {
-    val banner = when (result) {
-      is LocalRepositoryResult.Success -> UserFeedbackBanner(successMessage, FeedbackTone.SUCCESS)
-      is LocalRepositoryResult.Denied -> UserFeedbackBanner(result.decision.reasonAr, FeedbackTone.ERROR)
-      is LocalRepositoryResult.ValidationError -> UserFeedbackBanner(result.messageAr, FeedbackTone.WARNING)
-      is LocalRepositoryResult.NotFound -> UserFeedbackBanner(result.messageAr, FeedbackTone.WARNING)
-      is LocalRepositoryResult.Failure -> UserFeedbackBanner(result.messageAr, FeedbackTone.ERROR)
-    }
-    _uiState.update { it.copy(banner = banner) }
   }
 
   class Factory(private val container: LocalAppContainer) : ViewModelProvider.Factory {

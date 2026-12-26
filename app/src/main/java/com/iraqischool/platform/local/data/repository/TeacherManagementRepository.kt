@@ -1,6 +1,5 @@
 package com.iraqischool.platform.local.data.repository
 
-import android.database.sqlite.SQLiteConstraintException
 import com.iraqischool.platform.core.model.SchoolRole
 import com.iraqischool.platform.local.data.db.LocalAuditLogEntity
 import com.iraqischool.platform.local.data.db.LocalSchoolDao
@@ -17,6 +16,7 @@ import com.iraqischool.platform.local.model.TeacherModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -128,7 +128,7 @@ class TeacherManagementRepository(
     status: TeacherEmploymentStatus,
   ): LocalRepositoryResult<String> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.CREATE)?.let { return it }
-    val cleanCode = employeeCode.trim().uppercase()
+    val cleanCode = employeeCode.trim().uppercase(Locale.ROOT)
     val cleanName = fullName.trim()
     val cleanSpec = specialization.trim()
     if (cleanCode.length < 2) return LocalRepositoryResult.ValidationError("الرمز الوظيفي مطلوب.")
@@ -137,7 +137,10 @@ class TeacherManagementRepository(
 
     val id = "tchr_${idGenerator()}"
     val now = nowEpochMsProvider()
-    return try {
+    return runSafeDbWrite(
+      operation = "createTeacher",
+      onConstraint = { LocalRepositoryResult.ValidationError("الرمز الوظيفي «$cleanCode» مستخدم مسبقاً.") },
+    ) {
       teacherDao.insertTeacher(
         LocalTeacherEntity(
           id = id,
@@ -157,8 +160,6 @@ class TeacherManagementRepository(
       )
       audit(schoolId, actorProfileId, actorRole, "CREATE_TEACHER", true, "إضافة معلم: $cleanName ($cleanCode).")
       LocalRepositoryResult.Success(id)
-    } catch (_: SQLiteConstraintException) {
-      LocalRepositoryResult.ValidationError("الرمز الوظيفي «$cleanCode» مستخدم مسبقاً.")
     }
   }
 
@@ -176,15 +177,18 @@ class TeacherManagementRepository(
     status: TeacherEmploymentStatus,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.UPDATE)?.let { return it }
-    val existing = teacherDao.getTeacherById(schoolId, teacherId)
-      ?: return LocalRepositoryResult.NotFound("المعلم غير موجود.")
-    val cleanCode = employeeCode.trim().uppercase()
+    val cleanCode = employeeCode.trim().uppercase(Locale.ROOT)
     val cleanName = fullName.trim()
     val cleanSpec = specialization.trim()
     if (cleanCode.length < 2 || cleanName.length < 3 || cleanSpec.length < 2) {
       return LocalRepositoryResult.ValidationError("يرجى التحقق من الرمز الوظيفي والاسم والاختصاص.")
     }
-    return try {
+    return runSafeDbWrite(
+      operation = "updateTeacher",
+      onConstraint = { LocalRepositoryResult.ValidationError("الرمز الوظيفي «$cleanCode» مستخدم لمعلم آخر.") },
+    ) {
+      val existing = teacherDao.getTeacherById(schoolId, teacherId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("المعلم غير موجود.")
       teacherDao.updateTeacher(
         existing.copy(
           employeeCode = cleanCode,
@@ -199,8 +203,6 @@ class TeacherManagementRepository(
       )
       audit(schoolId, actorProfileId, actorRole, "UPDATE_TEACHER", true, "تعديل بيانات المعلم: $cleanName.")
       LocalRepositoryResult.Success(Unit)
-    } catch (_: SQLiteConstraintException) {
-      LocalRepositoryResult.ValidationError("الرمز الوظيفي «$cleanCode» مستخدم لمعلم آخر.")
     }
   }
 
@@ -212,12 +214,14 @@ class TeacherManagementRepository(
     archived: Boolean,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.ARCHIVE)?.let { return it }
-    val existing = teacherDao.getTeacherById(schoolId, teacherId)
-      ?: return LocalRepositoryResult.NotFound("المعلم غير موجود.")
-    teacherDao.setTeacherArchived(schoolId, teacherId, archived, nowEpochMsProvider())
-    val verb = if (archived) "أرشفة" else "استعادة"
-    audit(schoolId, actorProfileId, actorRole, "ARCHIVE_TEACHER", true, "$verb المعلم: ${existing.fullName}.")
-    return LocalRepositoryResult.Success(Unit)
+    return runSafeDbWrite(operation = "setTeacherArchived") {
+      val existing = teacherDao.getTeacherById(schoolId, teacherId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("المعلم غير موجود.")
+      teacherDao.setTeacherArchived(schoolId, teacherId, archived, nowEpochMsProvider())
+      val verb = if (archived) "أرشفة" else "استعادة"
+      audit(schoolId, actorProfileId, actorRole, "ARCHIVE_TEACHER", true, "$verb المعلم: ${existing.fullName}.")
+      LocalRepositoryResult.Success(Unit)
+    }
   }
 
   suspend fun deleteTeacher(
@@ -227,15 +231,23 @@ class TeacherManagementRepository(
     teacherId: String,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.DELETE)?.let { return it }
-    val existing = teacherDao.getTeacherById(schoolId, teacherId)
-      ?: return LocalRepositoryResult.NotFound("المعلم غير موجود.")
-    val asgCount = teacherDao.countAssignmentsForTeacher(schoolId, teacherId)
-    if (asgCount > 0) {
-      return LocalRepositoryResult.ValidationError("لا يمكن حذف المعلم «${existing.fullName}» لوجود $asgCount إسناد تدريس مرتبط به. قم بإلغاء الإسنادات أو أرشفة السجل.")
+    return runSafeDbWrite(
+      operation = "deleteTeacher",
+      constraintMessageAr = "لا يمكن حذف المعلم لارتباطه بسجلات تابعة. قم بإلغاء الإسنادات أو أرشفة السجل.",
+    ) {
+      val existing = teacherDao.getTeacherById(schoolId, teacherId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("المعلم غير موجود.")
+      val asgCount = teacherDao.countAssignmentsForTeacher(schoolId, teacherId)
+      if (asgCount > 0) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن حذف المعلم «${existing.fullName}» لوجود $asgCount إسناد تدريس مرتبط به. قم بإلغاء الإسنادات أو أرشفة السجل.")
+      }
+      val deletedRows = teacherDao.deleteTeacher(schoolId, teacherId)
+      if (deletedRows == 0) {
+        return@runSafeDbWrite LocalRepositoryResult.NotFound("المعلم غير موجود.")
+      }
+      audit(schoolId, actorProfileId, actorRole, "DELETE_TEACHER", true, "حذف المعلم: ${existing.fullName}.")
+      LocalRepositoryResult.Success(Unit)
     }
-    teacherDao.deleteTeacher(schoolId, teacherId)
-    audit(schoolId, actorProfileId, actorRole, "DELETE_TEACHER", true, "حذف المعلم: ${existing.fullName}.")
-    return LocalRepositoryResult.Success(Unit)
   }
 
   suspend fun assignTeacherToSectionSubject(
@@ -252,23 +264,26 @@ class TeacherManagementRepository(
     if (weeklyPeriods !in 1..30) {
       return LocalRepositoryResult.ValidationError("عدد الحصص الأسبوعية يجب أن يكون بين 1 و 30.")
     }
-    val year = schoolDao.getAcademicYearById(schoolId, academicYearId)
-      ?: return LocalRepositoryResult.ValidationError("العام الدراسي المحدد لا ينتمي إلى هذه المدرسة.")
-    val teacher = teacherDao.getTeacherById(schoolId, teacherId)
-      ?: return LocalRepositoryResult.ValidationError("المعلم المحدد غير موجود أو يتبع مدرسة أخرى.")
-    if (teacher.isArchived) {
-      return LocalRepositoryResult.ValidationError("لا يمكن إسناد شعبة إلى معلم مؤرشف.")
-    }
-    val section = structureDao.getSectionById(schoolId, sectionId)
-      ?: return LocalRepositoryResult.ValidationError("الشعبة المحددة غير موجودة أو تتبع مدرسة أخرى.")
-    if (section.academicYearId != year.id) {
-      return LocalRepositoryResult.ValidationError("الشعبة لا تتبع للعام الدراسي المحدد.")
-    }
-    val subject = structureDao.getSubjectById(schoolId, subjectId)
-      ?: return LocalRepositoryResult.ValidationError("المادة الدراسية غير موجودة أو تتبع مدرسة أخرى.")
+    return runSafeDbWrite(
+      operation = "assignTeacherToSectionSubject",
+      onConstraint = { LocalRepositoryResult.ValidationError("هذا الإسناد مسجل مسبقاً للمعلم نفسه والشعبة والمادة.") },
+    ) {
+      val year = schoolDao.getAcademicYearById(schoolId, academicYearId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("العام الدراسي المحدد لا ينتمي إلى هذه المدرسة.")
+      val teacher = teacherDao.getTeacherById(schoolId, teacherId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("المعلم المحدد غير موجود أو يتبع مدرسة أخرى.")
+      if (teacher.isArchived) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن إسناد شعبة إلى معلم مؤرشف.")
+      }
+      val section = structureDao.getSectionById(schoolId, sectionId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("الشعبة المحددة غير موجودة أو تتبع مدرسة أخرى.")
+      if (section.academicYearId != year.id) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("الشعبة لا تتبع للعام الدراسي المحدد.")
+      }
+      val subject = structureDao.getSubjectById(schoolId, subjectId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("المادة الدراسية غير موجودة أو تتبع مدرسة أخرى.")
 
-    val id = "asg_${idGenerator()}"
-    return try {
+      val id = "asg_${idGenerator()}"
       teacherDao.insertAssignment(
         LocalTeacherAssignmentEntity(
           id = id,
@@ -290,8 +305,6 @@ class TeacherManagementRepository(
         "إسناد «${subject.nameAr}» للشعبة «${section.nameAr}» إلى ${teacher.fullName}.",
       )
       LocalRepositoryResult.Success(id)
-    } catch (_: SQLiteConstraintException) {
-      LocalRepositoryResult.ValidationError("هذا الإسناد مسجل مسبقاً للمعلم نفسه والشعبة والمادة.")
     }
   }
 
@@ -301,12 +314,27 @@ class TeacherManagementRepository(
     actorProfileId: String,
     assignmentId: String,
   ): LocalRepositoryResult<Unit> {
-    denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.UPDATE)?.let { return it }
-    val existing = teacherDao.getAssignmentById(schoolId, assignmentId)
-      ?: return LocalRepositoryResult.NotFound("الإسناد غير موجود.")
-    teacherDao.deleteAssignment(schoolId, assignmentId)
-    audit(schoolId, actorProfileId, actorRole, "REMOVE_ASSIGNMENT", true, "إلغاء إسناد تدريس (${existing.id}).")
-    return LocalRepositoryResult.Success(Unit)
+    denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.DELETE)?.let { return it }
+    return runSafeDbWrite(operation = "removeAssignment") {
+      val existing = teacherDao.getAssignmentById(schoolId, assignmentId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الإسناد غير موجود.")
+      val teacherName = teacherDao.getTeacherById(schoolId, existing.teacherId)?.fullName ?: existing.teacherId
+      val subjectName = structureDao.getSubjectById(schoolId, existing.subjectId)?.nameAr ?: existing.subjectId
+      val sectionName = structureDao.getSectionById(schoolId, existing.sectionId)?.nameAr ?: existing.sectionId
+      val deletedRows = teacherDao.deleteAssignment(schoolId, assignmentId)
+      if (deletedRows == 0) {
+        return@runSafeDbWrite LocalRepositoryResult.NotFound("الإسناد غير موجود.")
+      }
+      audit(
+        schoolId,
+        actorProfileId,
+        actorRole,
+        "REMOVE_ASSIGNMENT",
+        true,
+        "إلغاء إسناد «$subjectName» للشعبة «$sectionName» من المعلم $teacherName.",
+      )
+      LocalRepositoryResult.Success(Unit)
+    }
   }
 
   private suspend fun denyIfNotAllowed(
@@ -331,19 +359,21 @@ class TeacherManagementRepository(
     allowed: Boolean,
     summaryAr: String,
   ) {
-    schoolDao.insertAuditLog(
-      LocalAuditLogEntity(
-        id = "audit_${idGenerator()}",
-        schoolId = schoolId,
-        actorProfileId = actorProfileId,
-        actorRole = actorRole.name,
-        module = SchoolModule.TEACHER_MANAGEMENT.name,
-        action = action,
-        allowed = allowed,
-        summaryAr = summaryAr,
-        createdAtEpochMs = nowEpochMsProvider(),
+    safeAuditWrite(operation = "teacherAudit:$action") {
+      schoolDao.insertAuditLog(
+        LocalAuditLogEntity(
+          id = "audit_${idGenerator()}",
+          schoolId = schoolId,
+          actorProfileId = actorProfileId,
+          actorRole = actorRole.name,
+          module = SchoolModule.TEACHER_MANAGEMENT.name,
+          action = action,
+          allowed = allowed,
+          summaryAr = summaryAr,
+          createdAtEpochMs = nowEpochMsProvider(),
+        )
       )
-    )
+    }
   }
 
   private data class LookupBundle(

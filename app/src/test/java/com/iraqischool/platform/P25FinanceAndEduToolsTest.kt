@@ -18,6 +18,8 @@ import com.iraqischool.platform.local.data.seed.P22AcademicDemoSeeder
 import com.iraqischool.platform.local.data.seed.P23AcademicRecordsDemoSeeder
 import com.iraqischool.platform.local.data.seed.P24CalendarTasksDemoSeeder
 import com.iraqischool.platform.local.data.seed.P25DemoSeeder
+import com.iraqischool.platform.local.data.seed.P32TeacherLinksDemoSeeder
+import com.iraqischool.platform.local.security.TeacherScopeResolver
 import com.iraqischool.platform.local.model.AssessmentNoteCategory
 import com.iraqischool.platform.local.model.FinanceCategoryType
 import com.iraqischool.platform.local.model.InvoiceStatus
@@ -88,6 +90,7 @@ class P25FinanceAndEduToolsTest {
     P24CalendarTasksDemoSeeder(db.p24SeedDao()).ensureSeeded(s.schoolId)
     assertTrue(P25DemoSeeder(db.p25SeedDao()).ensureSeeded(s.schoolId))
     assertFalse("P25DemoSeeder must be idempotent", P25DemoSeeder(db.p25SeedDao()).ensureSeeded(s.schoolId))
+    P32TeacherLinksDemoSeeder(db).ensureSeeded(s.schoolId)
     return s.schoolId
   }
 
@@ -240,52 +243,60 @@ class P25FinanceAndEduToolsTest {
   fun `educational tools enforce 3 approved tools, relational checks, and RBAC`() = runBlocking {
     val db = openDiskDb("p25_edu_${System.nanoTime()}.db")
     val schoolId = seedAll(db)
-    val repo = EducationalToolsRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.educationalToolsDao())
+    val scopeResolver = TeacherScopeResolver(db.localSchoolDao(), db.teacherDao())
+    val repo = EducationalToolsRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.educationalToolsDao(), teacherScopeResolver = scopeResolver)
     val yearId = IraqiDemoSchoolSeeder.DEMO_YEAR_ID
+    val teacher1Id = P32TeacherLinksDemoSeeder.TEACHER_1_PROFILE_ID
 
     // Unauthorized roles denied on reads & writes
     listOf(SchoolRole.ACCOUNTANT, SchoolRole.ADMIN_STAFF, SchoolRole.TECH_ADMIN).forEach { role ->
       assertTrue(repo.observeToolsSnapshot(schoolId, role).first() is LocalRepositoryResult.Denied)
     }
 
-    // Teacher can read & create but CANNOT delete
-    val seeded = (repo.observeToolsSnapshot(schoolId, SchoolRole.TEACHER).first() as LocalRepositoryResult.Success).data
-    assertEquals(2, seeded.lessonPlans.size)
-    assertEquals(3, seeded.questions.size)
-    assertEquals(2, seeded.classroomNotes.size)
+    // PRINCIPAL sees full seeded counts (2/3/2)
+    val principalSeeded = (repo.observeToolsSnapshot(schoolId, SchoolRole.PRINCIPAL).first() as LocalRepositoryResult.Success).data
+    assertEquals(2, principalSeeded.lessonPlans.size)
+    assertEquals(3, principalSeeded.questions.size)
+    assertEquals(2, principalSeeded.classroomNotes.size)
+
+    // Teacher 1 (tchr_demo_01, Math) sees strictly scoped records (1/1/1)
+    val seeded = (repo.observeToolsSnapshot(schoolId, SchoolRole.TEACHER, teacher1Id).first() as LocalRepositoryResult.Success).data
+    assertEquals(listOf("lp_demo_01"), seeded.lessonPlans.map { it.id })
+    assertEquals(listOf("qb_demo_01"), seeded.questions.map { it.id })
+    assertEquals(listOf("cn_demo_01"), seeded.classroomNotes.map { it.id })
 
     // Section-grade mismatch rejected on lesson plan
     assertTrue(
       repo.createLessonPlan(
-        schoolId, SchoolRole.TEACHER, "p_t", yearId, "grade_demo_p1", "subj_demo_math", "sec_demo_i1_a",
+        schoolId, SchoolRole.TEACHER, teacher1Id, yearId, "grade_demo_p1", "subj_demo_math", "sec_demo_i1_a",
         "خطة غير متطابقة", "", "2026-12-23", 45, "", "", "",
       ) is LocalRepositoryResult.ValidationError,
     )
     val lpId = (repo.createLessonPlan(
-      schoolId, SchoolRole.TEACHER, "p_t", yearId, "grade_demo_i1", "subj_demo_math", "sec_demo_i1_a",
+      schoolId, SchoolRole.TEACHER, teacher1Id, yearId, "grade_demo_i1", "subj_demo_math", "sec_demo_i1_a",
       "المتباينات الخطية", "الجبر", "2026-12-24", 45, "فهم المتباينات", "حل تمارين", "ص 70", LessonPlanStatus.DRAFT,
     ) as LocalRepositoryResult.Success).data
-    assertTrue(repo.updateLessonPlanStatus(schoolId, SchoolRole.TEACHER, "p_t", lpId, LessonPlanStatus.READY) is LocalRepositoryResult.Success)
-    assertTrue(repo.deleteLessonPlan(schoolId, SchoolRole.TEACHER, "p_t", lpId) is LocalRepositoryResult.Denied)
+    assertTrue(repo.updateLessonPlanStatus(schoolId, SchoolRole.TEACHER, teacher1Id, lpId, LessonPlanStatus.READY) is LocalRepositoryResult.Success)
+    assertTrue(repo.deleteLessonPlan(schoolId, SchoolRole.TEACHER, teacher1Id, lpId) is LocalRepositoryResult.Denied)
     assertTrue(repo.deleteLessonPlan(schoolId, SchoolRole.VICE_PRINCIPAL, "p_vp", lpId) is LocalRepositoryResult.Success)
 
     // Question bank rejects NaN / <=0 / >100
     assertTrue(
-      repo.createQuestion(schoolId, SchoolRole.TEACHER, "p_t", yearId, "grade_demo_i1", "subj_demo_math", "سؤال غير صالح", QuestionType.ESSAY, QuestionDifficulty.HARD, "", "جواب", Double.NaN)
+      repo.createQuestion(schoolId, SchoolRole.TEACHER, teacher1Id, yearId, "grade_demo_i1", "subj_demo_math", "سؤال غير صالح", QuestionType.ESSAY, QuestionDifficulty.HARD, "", "جواب", Double.NaN)
         is LocalRepositoryResult.ValidationError,
     )
     assertTrue(
-      repo.createQuestion(schoolId, SchoolRole.TEACHER, "p_t", yearId, "grade_demo_i1", "subj_demo_math", "سؤال بدرجة زائدة", QuestionType.ESSAY, QuestionDifficulty.HARD, "", "جواب", 150.0)
+      repo.createQuestion(schoolId, SchoolRole.TEACHER, teacher1Id, yearId, "grade_demo_i1", "subj_demo_math", "سؤال بدرجة زائدة", QuestionType.ESSAY, QuestionDifficulty.HARD, "", "جواب", 150.0)
         is LocalRepositoryResult.ValidationError,
     )
 
     // Classroom note rejects wrong student/section & rating outside 1..5
     assertTrue(
-      repo.createClassroomNote(schoolId, SchoolRole.TEACHER, "p_t", "sec_demo_p1_a", "subj_demo_arab", "std_demo_05", "2026-12-22", AssessmentNoteCategory.PARTICIPATION, 4, "طالب بشعبة مختلفة", "")
+      repo.createClassroomNote(schoolId, SchoolRole.TEACHER, teacher1Id, "sec_demo_i1_a", "subj_demo_math", "std_demo_01", "2026-12-22", AssessmentNoteCategory.PARTICIPATION, 4, "طالب بشعبة مختلفة", "")
         is LocalRepositoryResult.ValidationError,
     )
     assertTrue(
-      repo.createClassroomNote(schoolId, SchoolRole.TEACHER, "p_t", "sec_demo_i1_a", "subj_demo_math", "std_demo_05", "2026-12-22", AssessmentNoteCategory.PARTICIPATION, 6, "تقييم خارج النطاق", "")
+      repo.createClassroomNote(schoolId, SchoolRole.TEACHER, teacher1Id, "sec_demo_i1_a", "subj_demo_math", "std_demo_05", "2026-12-22", AssessmentNoteCategory.PARTICIPATION, 6, "تقييم خارج النطاق", "")
         is LocalRepositoryResult.ValidationError,
     )
   }

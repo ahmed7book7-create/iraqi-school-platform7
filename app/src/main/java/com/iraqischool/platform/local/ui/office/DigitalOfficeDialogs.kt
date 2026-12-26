@@ -4,12 +4,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import com.iraqischool.platform.local.ui.ArabicDatePickerMath
+import com.iraqischool.platform.local.ui.SafeAlertDialogFrame
+import com.iraqischool.platform.local.ui.UnifiedArabicDateField
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -19,7 +19,6 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +35,9 @@ import com.iraqischool.platform.local.model.OfficeDocumentModel
 import com.iraqischool.platform.local.model.OfficeDocumentStatus
 import com.iraqischool.platform.local.model.OfficeDocumentType
 import com.iraqischool.platform.local.model.OfficePriority
+import com.iraqischool.platform.local.ui.SafeDialogCancelButton
+import com.iraqischool.platform.local.ui.SafeDialogErrorBanner
+import com.iraqischool.platform.local.ui.SafeDialogSaveButton
 import com.iraqischool.platform.ui.arabicLabel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,6 +62,8 @@ fun CreateOfficeDocumentDialog(
     isConfidential: Boolean,
     referenceNumber: String?,
   ) -> Unit,
+  isSaving: Boolean = false,
+  externalErrorAr: String? = null,
 ) {
   val currentYear = academicYears.firstOrNull { it.isCurrent } ?: academicYears.firstOrNull()
   var selectedYearId by remember { mutableStateOf(currentYear?.id.orEmpty()) }
@@ -73,15 +77,17 @@ fun CreateOfficeDocumentDialog(
   var docDateIso by remember { mutableStateOf(defaultDateIso) }
   var dueDateIso by remember { mutableStateOf("") }
   var isConfidential by remember { mutableStateOf(false) }
+  var localErrorAr by remember { mutableStateOf<String?>(null) }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
+  SafeAlertDialogFrame(
+    onDismissRequest = { if (!isSaving) onDismiss() },
     title = { Text("إنشاء معاملة أو تعميم جديد") },
     text = {
       Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        SafeDialogErrorBanner(localErrorAr ?: externalErrorAr)
         OfficeDropdownField(
           label = "نوع الوثيقة",
           selectedText = selectedType.labelAr,
@@ -89,10 +95,12 @@ fun CreateOfficeDocumentDialog(
           optionLabel = { it.labelAr },
           onSelected = { selectedType = it },
           testTag = "office_dialog_type",
+          enabled = !isSaving,
         )
         OutlinedTextField(
           value = subject,
           onValueChange = { subject = it },
+          enabled = !isSaving,
           label = { Text("الموضوع") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("office_dialog_subject"),
@@ -100,6 +108,7 @@ fun CreateOfficeDocumentDialog(
         OutlinedTextField(
           value = counterparty,
           onValueChange = { counterparty = it },
+          enabled = !isSaving,
           label = { Text("الجهة المرسِلة / المستلِمة") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("office_dialog_counterparty"),
@@ -107,6 +116,7 @@ fun CreateOfficeDocumentDialog(
         OutlinedTextField(
           value = refNumber,
           onValueChange = { refNumber = it },
+          enabled = !isSaving,
           label = { Text("الرقم المرجعي (اختياري للتوليد التلقائي)") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("office_dialog_ref"),
@@ -114,26 +124,28 @@ fun CreateOfficeDocumentDialog(
         OutlinedTextField(
           value = body,
           onValueChange = { body = it },
+          enabled = !isSaving,
           label = { Text("ملخص النص أو التوجيه") },
           minLines = 2,
           modifier = Modifier.fillMaxWidth().testTag("office_dialog_body"),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedTextField(
-            value = docDateIso,
-            onValueChange = { docDateIso = it },
-            label = { Text("تاريخ الوثيقة") },
-            singleLine = true,
-            modifier = Modifier.weight(1f).testTag("office_dialog_date"),
-          )
-          OutlinedTextField(
-            value = dueDateIso,
-            onValueChange = { dueDateIso = it },
-            label = { Text("الاستحقاق (اختياري)") },
-            singleLine = true,
-            modifier = Modifier.weight(1f).testTag("office_dialog_due"),
-          )
-        }
+        UnifiedArabicDateField(
+          value = docDateIso,
+          onValueChange = { docDateIso = it; localErrorAr = null },
+          enabled = !isSaving,
+          label = "تاريخ الوثيقة",
+          fieldTestTag = "office_dialog_date",
+        )
+        UnifiedArabicDateField(
+          value = dueDateIso,
+          onValueChange = { dueDateIso = it; localErrorAr = null },
+          enabled = !isSaving,
+          isOptional = true,
+          label = "تاريخ الاستحقاق (اختياري)",
+          placeholder = "بدون تاريخ استحقاق",
+          minDateIso = docDateIso,
+          fieldTestTag = "office_dialog_due",
+        )
         OfficeDropdownField(
           label = "الأولوية",
           selectedText = selectedPriority.labelAr,
@@ -141,6 +153,7 @@ fun CreateOfficeDocumentDialog(
           optionLabel = { it.labelAr },
           onSelected = { selectedPriority = it },
           testTag = "office_dialog_priority",
+          enabled = !isSaving,
         )
         if (academicYears.isNotEmpty()) {
           OfficeDropdownField(
@@ -150,6 +163,7 @@ fun CreateOfficeDocumentDialog(
             optionLabel = { it.label },
             onSelected = { selectedYearId = it.id },
             testTag = "office_dialog_year",
+            enabled = !isSaving,
           )
         }
         if (staffProfiles.isNotEmpty()) {
@@ -161,12 +175,14 @@ fun CreateOfficeDocumentDialog(
             optionLabel = { it?.let { p -> "${p.displayName} (${p.role.arabicLabel()})" } ?: "بدون إحالة حالياً" },
             onSelected = { selectedAssigneeId = it?.id },
             testTag = "office_dialog_assignee",
+            enabled = !isSaving,
           )
         }
         if (canCreateConfidential) {
           Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(
               checked = isConfidential,
+              enabled = !isSaving,
               onCheckedChange = { isConfidential = it },
               modifier = Modifier.testTag("office_dialog_confidential"),
             )
@@ -176,29 +192,44 @@ fun CreateOfficeDocumentDialog(
       }
     },
     confirmButton = {
-      Button(
-        onClick = {
-          onConfirm(
-            selectedYearId,
-            selectedType,
-            subject,
-            body,
-            counterparty,
-            docDateIso,
-            dueDateIso.takeIf { it.isNotBlank() },
-            selectedPriority,
-            selectedAssigneeId,
-            isConfidential,
-            refNumber.takeIf { it.isNotBlank() },
-          )
-        },
+      SafeDialogSaveButton(
+        label = "حفظ كمسودة",
+        isSaving = isSaving,
         enabled = selectedYearId.isNotBlank() && subject.trim().length >= 3 && counterparty.trim().length >= 2,
-        modifier = Modifier.height(48.dp).testTag("office_dialog_submit"),
-      ) { Text("حفظ كمسودة") }
+        onClick = {
+          if (isSaving) return@SafeDialogSaveButton
+          val docDateErr = ArabicDatePickerMath.buildValidationErrorAr(docDateIso)
+          val dueDateErr = if (dueDateIso.isNotBlank()) {
+            ArabicDatePickerMath.buildValidationErrorAr(dueDateIso, minDateIso = docDateIso)
+          } else {
+            null
+          }
+          when {
+            docDateIso.isBlank() -> localErrorAr = "يرجى اختيار تاريخ الوثيقة."
+            docDateErr != null -> localErrorAr = docDateErr
+            dueDateErr != null -> localErrorAr = "تاريخ الاستحقاق غير صالح: $dueDateErr"
+            else -> {
+              localErrorAr = null
+              onConfirm(
+                selectedYearId,
+                selectedType,
+                subject,
+                body,
+                counterparty,
+                docDateIso,
+                dueDateIso.takeIf { it.isNotBlank() },
+                selectedPriority,
+                selectedAssigneeId,
+                isConfidential,
+                refNumber.takeIf { it.isNotBlank() },
+              )
+            }
+          }
+        },
+        modifier = Modifier.testTag("office_dialog_submit"),
+      )
     },
-    dismissButton = {
-      TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("إلغاء") }
-    },
+    dismissButton = { SafeDialogCancelButton(isSaving = isSaving, onDismiss = onDismiss) },
   )
 }
 
@@ -208,28 +239,42 @@ fun TransitionOfficeStatusDialog(
   allowedTargets: List<OfficeDocumentStatus>,
   onDismiss: () -> Unit,
   onConfirm: (OfficeDocumentStatus, String) -> Unit,
+  isSaving: Boolean = false,
+  externalErrorAr: String? = null,
 ) {
-  var selectedTarget by remember { mutableStateOf(allowedTargets.first()) }
-  var noteAr by remember { mutableStateOf("") }
+  var selectedTarget by remember(document.id, allowedTargets) {
+    mutableStateOf(allowedTargets.firstOrNull())
+  }
+  var noteAr by remember(document.id) { mutableStateOf("") }
+  val emptyTargetsError = if (allowedTargets.isEmpty()) {
+    "لا توجد حالات انتقال متاحة لهذه المعاملة حالياً."
+  } else {
+    null
+  }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
+  SafeAlertDialogFrame(
+    onDismissRequest = { if (!isSaving) onDismiss() },
     title = { Text("تحديث حالة المعاملة") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SafeDialogErrorBanner(emptyTargetsError ?: externalErrorAr)
         Text("${document.referenceNumber} — ${document.subject}", style = MaterialTheme.typography.bodyMedium)
         Text("الحالة الحالية: ${document.status.labelAr}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OfficeDropdownField(
-          label = "الحالة الجديدة",
-          selectedText = selectedTarget.labelAr,
-          options = allowedTargets,
-          optionLabel = { it.labelAr },
-          onSelected = { selectedTarget = it },
-          testTag = "office_transition_target",
-        )
+        if (allowedTargets.isNotEmpty()) {
+          OfficeDropdownField(
+            label = "الحالة الجديدة",
+            selectedText = selectedTarget?.labelAr ?: "اختر الحالة",
+            options = allowedTargets,
+            optionLabel = { it.labelAr },
+            onSelected = { selectedTarget = it },
+            testTag = "office_transition_target",
+            enabled = !isSaving,
+          )
+        }
         OutlinedTextField(
           value = noteAr,
           onValueChange = { noteAr = it },
+          enabled = !isSaving,
           label = { Text("ملاحظة سير العمل (اختياري)") },
           minLines = 2,
           modifier = Modifier.fillMaxWidth().testTag("office_transition_note"),
@@ -237,14 +282,18 @@ fun TransitionOfficeStatusDialog(
       }
     },
     confirmButton = {
-      Button(
-        onClick = { onConfirm(selectedTarget, noteAr) },
-        modifier = Modifier.height(48.dp).testTag("office_transition_confirm"),
-      ) { Text("تنفيذ الانتقال") }
+      SafeDialogSaveButton(
+        label = "تنفيذ الانتقال",
+        isSaving = isSaving,
+        enabled = selectedTarget != null,
+        onClick = {
+          val target = selectedTarget ?: return@SafeDialogSaveButton
+          onConfirm(target, noteAr)
+        },
+        modifier = Modifier.testTag("office_transition_confirm"),
+      )
     },
-    dismissButton = {
-      TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("إلغاء") }
-    },
+    dismissButton = { SafeDialogCancelButton(isSaving = isSaving, onDismiss = onDismiss) },
   )
 }
 
@@ -254,17 +303,20 @@ fun AssignOfficeDocumentDialog(
   staffProfiles: List<LocalRoleProfile>,
   onDismiss: () -> Unit,
   onConfirm: (String, String) -> Unit,
+  isSaving: Boolean = false,
+  externalErrorAr: String? = null,
 ) {
-  var selectedProfileId by remember {
+  var selectedProfileId by remember(document.id) {
     mutableStateOf(document.assignedProfileId ?: staffProfiles.firstOrNull()?.id.orEmpty())
   }
-  var noteAr by remember { mutableStateOf("") }
+  var noteAr by remember(document.id) { mutableStateOf("") }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
+  SafeAlertDialogFrame(
+    onDismissRequest = { if (!isSaving) onDismiss() },
     title = { Text("إحالة المعاملة لمسؤول") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SafeDialogErrorBanner(externalErrorAr)
         Text(document.referenceNumber, style = MaterialTheme.typography.titleSmall)
         OfficeDropdownField(
           label = "المسؤول المستلم",
@@ -273,10 +325,12 @@ fun AssignOfficeDocumentDialog(
           optionLabel = { "${it.displayName} (${it.role.arabicLabel()})" },
           onSelected = { selectedProfileId = it.id },
           testTag = "office_assign_profile",
+          enabled = !isSaving,
         )
         OutlinedTextField(
           value = noteAr,
           onValueChange = { noteAr = it },
+          enabled = !isSaving,
           label = { Text("توجيه الإحالة (اختياري)") },
           minLines = 2,
           modifier = Modifier.fillMaxWidth().testTag("office_assign_note"),
@@ -284,15 +338,15 @@ fun AssignOfficeDocumentDialog(
       }
     },
     confirmButton = {
-      Button(
-        onClick = { onConfirm(selectedProfileId, noteAr) },
+      SafeDialogSaveButton(
+        label = "إحالة",
+        isSaving = isSaving,
         enabled = selectedProfileId.isNotBlank(),
-        modifier = Modifier.height(48.dp).testTag("office_assign_confirm"),
-      ) { Text("إحالة") }
+        onClick = { onConfirm(selectedProfileId, noteAr) },
+        modifier = Modifier.testTag("office_assign_confirm"),
+      )
     },
-    dismissButton = {
-      TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("إلغاء") }
-    },
+    dismissButton = { SafeDialogCancelButton(isSaving = isSaving, onDismiss = onDismiss) },
   )
 }
 
@@ -301,17 +355,21 @@ fun AddOfficeAttachmentDialog(
   document: OfficeDocumentModel,
   onDismiss: () -> Unit,
   onConfirm: (fileName: String, mimeLabel: String, storageRefNote: String, sizeKb: Int) -> Unit,
+  isSaving: Boolean = false,
+  externalErrorAr: String? = null,
 ) {
-  var fileName by remember { mutableStateOf("") }
-  var mimeLabel by remember { mutableStateOf("PDF") }
-  var storageRefNote by remember { mutableStateOf("") }
-  var sizeKbText by remember { mutableStateOf("240") }
+  var fileName by remember(document.id) { mutableStateOf("") }
+  var mimeLabel by remember(document.id) { mutableStateOf("PDF") }
+  var storageRefNote by remember(document.id) { mutableStateOf("") }
+  var sizeKbText by remember(document.id) { mutableStateOf("240") }
+  var localErrorAr by remember(document.id) { mutableStateOf<String?>(null) }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
+  SafeAlertDialogFrame(
+    onDismissRequest = { if (!isSaving) onDismiss() },
     title = { Text("تسجيل بيانات مرفق محلي") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SafeDialogErrorBanner(localErrorAr ?: externalErrorAr)
         Text(
           "المعاملة: ${document.referenceNumber}\nملاحظة: يتم تسجيل البيانات الوصفية للمرفق محلياً فقط دون رفع سحابي أو صلاحيات تخزين واسعة.",
           style = MaterialTheme.typography.bodySmall,
@@ -319,7 +377,8 @@ fun AddOfficeAttachmentDialog(
         )
         OutlinedTextField(
           value = fileName,
-          onValueChange = { fileName = it },
+          onValueChange = { fileName = it; localErrorAr = null },
+          enabled = !isSaving,
           label = { Text("اسم الملف (مثال: كتاب_التربية.pdf)") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("office_att_name"),
@@ -330,13 +389,15 @@ fun AddOfficeAttachmentDialog(
             selectedText = mimeLabel,
             options = listOf("PDF", "PNG", "JPG", "DOCX", "XLSX"),
             optionLabel = { it },
-            onSelected = { mimeLabel = it },
+            onSelected = { mimeLabel = it; localErrorAr = null },
             testTag = "office_att_mime",
             modifier = Modifier.weight(1f),
+            enabled = !isSaving,
           )
           OutlinedTextField(
             value = sizeKbText,
-            onValueChange = { sizeKbText = it.filter(Char::isDigit) },
+            onValueChange = { sizeKbText = it.filter(Char::isDigit); localErrorAr = null },
+            enabled = !isSaving,
             label = { Text("الحجم (KB)") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -345,7 +406,8 @@ fun AddOfficeAttachmentDialog(
         }
         OutlinedTextField(
           value = storageRefNote,
-          onValueChange = { storageRefNote = it },
+          onValueChange = { storageRefNote = it; localErrorAr = null },
+          enabled = !isSaving,
           label = { Text("مرجع الحفظ أو الملاحظة") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("office_att_note"),
@@ -353,16 +415,26 @@ fun AddOfficeAttachmentDialog(
       }
     },
     confirmButton = {
-      val parsedSize = sizeKbText.toIntOrNull() ?: 0
-      Button(
-        onClick = { onConfirm(fileName, mimeLabel, storageRefNote, parsedSize) },
-        enabled = fileName.trim().length >= 2 && parsedSize in 1..512_000,
-        modifier = Modifier.height(48.dp).testTag("office_att_confirm"),
-      ) { Text("تسجيل المرفق") }
+      SafeDialogSaveButton(
+        label = "تسجيل المرفق",
+        isSaving = isSaving,
+        onClick = {
+          val parsedSize = sizeKbText.trim().toIntOrNull()
+          when {
+            fileName.trim().length < 2 ->
+              localErrorAr = "يرجى إدخال اسم ملف واضح (حرفان على الأقل)."
+            parsedSize == null || parsedSize !in 1..512_000 ->
+              localErrorAr = "حجم المرفق يجب أن يكون عدداً صحيحاً بين 1 و 512000 كيلوبايت."
+            else -> {
+              localErrorAr = null
+              onConfirm(fileName, mimeLabel, storageRefNote, parsedSize)
+            }
+          }
+        },
+        modifier = Modifier.testTag("office_att_confirm"),
+      )
     },
-    dismissButton = {
-      TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("إلغاء") }
-    },
+    dismissButton = { SafeDialogCancelButton(isSaving = isSaving, onDismiss = onDismiss) },
   )
 }
 
@@ -376,17 +448,19 @@ private fun <T> OfficeDropdownField(
   onSelected: (T) -> Unit,
   testTag: String,
   modifier: Modifier = Modifier,
+  enabled: Boolean = true,
 ) {
   var expanded by remember { mutableStateOf(false) }
   ExposedDropdownMenuBox(
-    expanded = expanded,
-    onExpandedChange = { expanded = !expanded },
+    expanded = expanded && enabled,
+    onExpandedChange = { if (enabled) expanded = !expanded },
     modifier = modifier.fillMaxWidth(),
   ) {
     OutlinedTextField(
       value = selectedText,
       onValueChange = {},
       readOnly = true,
+      enabled = enabled,
       label = { Text(label) },
       trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
       modifier = Modifier
@@ -395,7 +469,7 @@ private fun <T> OfficeDropdownField(
         .testTag(testTag),
     )
     ExposedDropdownMenu(
-      expanded = expanded,
+      expanded = expanded && enabled,
       onDismissRequest = { expanded = false },
     ) {
       options.forEach { opt ->

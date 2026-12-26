@@ -1,6 +1,7 @@
 package com.iraqischool.platform.local.model
 
 import com.iraqischool.platform.core.model.SchoolRole
+import java.util.Locale
 
 enum class CalendarViewMode(val labelAr: String) {
   DAY("اليوم"),
@@ -198,7 +199,10 @@ data class LocalReminderItem(
  * Pure Kotlin ISO date/time utilities safe on API 24+ (no `java.time` desugaring dependency).
  */
 object CalendarDateUtils {
-  private val TIME_HM_REGEX = Regex("""^([01]\d|2[0-3]):([0-5]\d)$""")
+  data class IsoDateParts(val year: Int, val month: Int, val day: Int)
+
+  private val ASCII_ISO_DATE_REGEX = Regex("""^[0-9]{4}-[0-9]{2}-[0-9]{2}$""")
+  private val TIME_HM_REGEX = Regex("""^([01][0-9]|2[0-3]):([0-5][0-9])$""")
   private const val MAX_RECURRENCE_OCCURRENCES = 180
 
   val WEEKDAY_LABELS_SAT_FIRST = listOf("سبت", "أحد", "اثن", "ثلا", "أرب", "خمي", "جمع")
@@ -211,13 +215,19 @@ object CalendarDateUtils {
   fun isValidTimeHm(raw: String): Boolean = TIME_HM_REGEX.matches(raw.trim())
 
   fun isTimeAfter(startHm: String, endHm: String): Boolean {
-    if (!isValidTimeHm(startHm) || !isValidTimeHm(endHm)) return false
-    return toMinutes(endHm) > toMinutes(startHm)
+    val startMin = toMinutesOrNull(startHm) ?: return false
+    val endMin = toMinutesOrNull(endHm) ?: return false
+    return endMin > startMin
   }
 
-  private fun toMinutes(hm: String): Int {
-    val parts = hm.trim().split(":")
-    return parts[0].toInt() * 60 + parts[1].toInt()
+  private fun toMinutesOrNull(hm: String): Int? {
+    val trimmed = hm.trim()
+    if (!TIME_HM_REGEX.matches(trimmed)) return null
+    val parts = trimmed.split(":")
+    if (parts.size != 2) return null
+    val hour = parts[0].toIntOrNull() ?: return null
+    val minute = parts[1].toIntOrNull() ?: return null
+    return hour * 60 + minute
   }
 
   fun isLeapYear(year: Int): Boolean =
@@ -227,17 +237,43 @@ object CalendarDateUtils {
     1, 3, 5, 7, 8, 10, 12 -> 31
     4, 6, 9, 11 -> 30
     2 -> if (isLeapYear(year)) 29 else 28
-    else -> 30
+    else -> throw IllegalArgumentException("قيمة الشهر غير صالحة: $month")
   }
+
+  fun formatIsoDate(year: Int, month: Int, day: Int): String {
+    require(year in 1..9999) { "السنة خارج النطاق المدعوم (1..9999): $year" }
+    require(month in 1..12) { "الشهر خارج النطاق الصالح (1..12): $month" }
+    val maxDay = daysInMonth(year, month)
+    require(day in 1..maxDay) { "اليوم خارج النطاق الصالح (1..$maxDay): $day" }
+    return String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
+  }
+
+  fun parseIsoDateOrNull(isoDate: String): IsoDateParts? {
+    val trimmed = isoDate.trim()
+    if (!ASCII_ISO_DATE_REGEX.matches(trimmed)) return null
+    val parts = trimmed.split("-")
+    if (parts.size != 3) return null
+    val y = parts[0].toIntOrNull() ?: return null
+    val m = parts[1].toIntOrNull() ?: return null
+    val d = parts[2].toIntOrNull() ?: return null
+    if (y !in 1..9999 || m !in 1..12) return null
+    val maxDay = daysInMonth(y, m)
+    if (d !in 1..maxDay) return null
+    return IsoDateParts(y, m, d)
+  }
+
+  private fun requireIsoDate(isoDate: String): IsoDateParts =
+    parseIsoDateOrNull(isoDate)
+      ?: throw IllegalArgumentException("صيغة التاريخ غير صالحة (YYYY-MM-DD): '$isoDate'")
 
   /**
    * Howard Hinnant's civil-from-days / days-from-civil algorithm (exact Gregorian math).
    */
-  fun toEpochDay(isoDate: String): Long {
-    val parts = isoDate.trim().split("-")
-    val y = parts[0].toInt()
-    val m = parts[1].toInt()
-    val d = parts[2].toInt()
+  fun toEpochDayOrNull(isoDate: String): Long? {
+    val parts = parseIsoDateOrNull(isoDate) ?: return null
+    val y = parts.year
+    val m = parts.month
+    val d = parts.day
     val yAdj = if (m <= 2) y - 1 else y
     val era = if (yAdj >= 0) yAdj / 400 else (yAdj - 399) / 400
     val yoe = yAdj - era * 400
@@ -246,6 +282,10 @@ object CalendarDateUtils {
     val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
     return (era * 146097 + doe - 719468).toLong()
   }
+
+  fun toEpochDay(isoDate: String): Long =
+    toEpochDayOrNull(isoDate)
+      ?: throw IllegalArgumentException("صيغة التاريخ غير صالحة (YYYY-MM-DD): '$isoDate'")
 
   fun fromEpochDay(epochDay: Long): String {
     val z = epochDay + 719468
@@ -258,59 +298,91 @@ object CalendarDateUtils {
     val d = doy - (153 * mp + 2) / 5 + 1
     val m = mp + if (mp < 10) 3 else -9
     val finalY = y + if (m <= 2) 1 else 0
-    return "%04d-%02d-%02d".format(finalY, m, d)
+    return String.format(Locale.US, "%04d-%02d-%02d", finalY, m, d)
   }
 
-  fun addDays(isoDate: String, days: Long): String = fromEpochDay(toEpochDay(isoDate) + days)
+  fun addDaysOrNull(isoDate: String, days: Long): String? {
+    val epochDay = toEpochDayOrNull(isoDate) ?: return null
+    val target = runCatching { Math.addExact(epochDay, days) }.getOrNull() ?: return null
+    return fromEpochDay(target)
+  }
+
+  fun addDays(isoDate: String, days: Long): String {
+    val epochDay = toEpochDay(isoDate)
+    val target = Math.addExact(epochDay, days)
+    return fromEpochDay(target)
+  }
+
+  fun addMonthsOrNull(isoDate: String, months: Int): String? {
+    val parts = parseIsoDateOrNull(isoDate) ?: return null
+    val totalMonths = parts.year.toLong() * 12L + (parts.month - 1).toLong() + months.toLong()
+    val targetYLong = Math.floorDiv(totalMonths, 12L)
+    if (targetYLong !in 1L..9999L) return null
+    val targetY = targetYLong.toInt()
+    val targetM = Math.floorMod(totalMonths, 12L).toInt() + 1
+    val targetD = parts.day.coerceAtMost(daysInMonth(targetY, targetM))
+    return formatIsoDate(targetY, targetM, targetD)
+  }
 
   fun addMonths(isoDate: String, months: Int): String {
-    val parts = isoDate.trim().split("-")
-    val y = parts[0].toInt()
-    val m = parts[1].toInt()
-    val d = parts[2].toInt()
-    val totalMonths = y * 12 + (m - 1) + months
-    val targetY = Math.floorDiv(totalMonths, 12)
-    val targetM = Math.floorMod(totalMonths, 12) + 1
-    val targetD = d.coerceAtMost(daysInMonth(targetY, targetM))
-    return "%04d-%02d-%02d".format(targetY, targetM, targetD)
+    requireIsoDate(isoDate)
+    return addMonthsOrNull(isoDate, months)
+      ?: throw IllegalArgumentException("التاريخ الناتج خارج النطاق المدعوم: '$isoDate'")
   }
 
   /**
    * Returns 0 = Saturday, 1 = Sunday, ..., 6 = Friday (Iraqi school week convention).
    */
-  fun dayOfWeekSatFirst(isoDate: String): Int {
+  fun dayOfWeekSatFirstOrNull(isoDate: String): Int? {
     // 1970-01-01 (epochDay 0) was Thursday -> Sat-first index 5.
-    val ed = toEpochDay(isoDate)
+    val ed = toEpochDayOrNull(isoDate) ?: return null
     return Math.floorMod(ed + 5L, 7L).toInt()
   }
 
-  fun weekRangeSatFirst(anchorIso: String): Pair<String, String> {
-    val offset = dayOfWeekSatFirst(anchorIso).toLong()
-    val start = addDays(anchorIso, -offset)
-    val end = addDays(start, 6)
+  fun dayOfWeekSatFirst(isoDate: String): Int =
+    dayOfWeekSatFirstOrNull(isoDate)
+      ?: throw IllegalArgumentException("صيغة التاريخ غير صالحة (YYYY-MM-DD): '$isoDate'")
+
+  fun weekRangeSatFirstOrNull(anchorIso: String): Pair<String, String>? {
+    val offset = dayOfWeekSatFirstOrNull(anchorIso)?.toLong() ?: return null
+    val start = addDaysOrNull(anchorIso, -offset) ?: return null
+    val end = addDaysOrNull(start, 6L) ?: return null
     return start to end
   }
 
-  fun monthRange(anchorIso: String): Pair<String, String> {
-    val parts = anchorIso.trim().split("-")
-    val y = parts[0].toInt()
-    val m = parts[1].toInt()
-    val start = "%04d-%02d-01".format(y, m)
-    val end = "%04d-%02d-%02d".format(y, m, daysInMonth(y, m))
+  fun weekRangeSatFirst(anchorIso: String): Pair<String, String> =
+    weekRangeSatFirstOrNull(anchorIso)
+      ?: throw IllegalArgumentException("صيغة التاريخ غير صالحة (YYYY-MM-DD): '$anchorIso'")
+
+  fun monthRangeOrNull(anchorIso: String): Pair<String, String>? {
+    val parts = parseIsoDateOrNull(anchorIso) ?: return null
+    val start = formatIsoDate(parts.year, parts.month, 1)
+    val end = formatIsoDate(parts.year, parts.month, daysInMonth(parts.year, parts.month))
     return start to end
   }
 
-  fun monthTitleAr(anchorIso: String): String {
-    val parts = anchorIso.trim().split("-")
-    val y = parts[0].toInt()
-    val m = parts[1].toInt().coerceIn(1, 12)
-    return "${MONTH_NAMES_AR[m - 1]} $y"
+  fun monthRange(anchorIso: String): Pair<String, String> =
+    monthRangeOrNull(anchorIso)
+      ?: throw IllegalArgumentException("صيغة التاريخ غير صالحة (YYYY-MM-DD): '$anchorIso'")
+
+  fun monthTitleArOrNull(anchorIso: String): String? {
+    val parts = parseIsoDateOrNull(anchorIso) ?: return null
+    return "${MONTH_NAMES_AR[parts.month - 1]} ${parts.year}"
   }
 
-  fun dayTitleAr(isoDate: String): String {
-    val dow = WEEKDAY_LABELS_SAT_FIRST[dayOfWeekSatFirst(isoDate)]
-    return "$dow • $isoDate"
+  fun monthTitleAr(anchorIso: String): String =
+    monthTitleArOrNull(anchorIso)
+      ?: throw IllegalArgumentException("صيغة التاريخ غير صالحة (YYYY-MM-DD): '$anchorIso'")
+
+  fun dayTitleArOrNull(isoDate: String): String? {
+    val dowIndex = dayOfWeekSatFirstOrNull(isoDate) ?: return null
+    val dow = WEEKDAY_LABELS_SAT_FIRST[dowIndex]
+    return "$dow • ${isoDate.trim()}"
   }
+
+  fun dayTitleAr(isoDate: String): String =
+    dayTitleArOrNull(isoDate)
+      ?: throw IllegalArgumentException("صيغة التاريخ غير صالحة (YYYY-MM-DD): '$isoDate'")
 
   fun todayIsoFromEpochMs(epochMs: Long): String {
     val localOffsetMs = java.util.TimeZone.getDefault().getOffset(epochMs)
@@ -338,7 +410,9 @@ object CalendarDateUtils {
     rangeEndIso: String,
   ): List<CalendarDisplayItem.SchoolEventItem> {
     if (!LocalDateValidator.isValidIsoDate(event.startDateIso) ||
-      !LocalDateValidator.isValidIsoDate(event.endDateIso)
+      !LocalDateValidator.isValidIsoDate(event.endDateIso) ||
+      parseIsoDateOrNull(rangeStartIso) == null ||
+      parseIsoDateOrNull(rangeEndIso) == null
     ) {
       return emptyList()
     }
@@ -359,13 +433,15 @@ object CalendarDateUtils {
             isRecurringInstance = false,
           ),
         )
-        cursor = addDays(cursor, 1)
+        cursor = addDaysOrNull(cursor, 1) ?: break
         count++
       }
       return results
     }
 
-    val durationDays = (toEpochDay(event.endDateIso) - toEpochDay(event.startDateIso)).coerceAtLeast(0L)
+    val startEpoch = toEpochDayOrNull(event.startDateIso) ?: return emptyList()
+    val endEpoch = toEpochDayOrNull(event.endDateIso) ?: return emptyList()
+    val durationDays = (endEpoch - startEpoch).coerceAtLeast(0L)
     val effectiveSeriesEnd = minOf(
       event.recurrenceEndDateIso?.takeIf { LocalDateValidator.isValidIsoDate(it) } ?: rangeEndIso,
       rangeEndIso,
@@ -376,13 +452,13 @@ object CalendarDateUtils {
     var step = 0
     while (step < MAX_RECURRENCE_OCCURRENCES) {
       val occStart = when (event.recurrenceRule) {
-        RecurrenceRule.DAILY -> addDays(event.startDateIso, step.toLong())
-        RecurrenceRule.WEEKLY -> addDays(event.startDateIso, step * 7L)
-        RecurrenceRule.MONTHLY -> addMonths(event.startDateIso, step)
+        RecurrenceRule.DAILY -> addDaysOrNull(event.startDateIso, step.toLong())
+        RecurrenceRule.WEEKLY -> addDaysOrNull(event.startDateIso, step * 7L)
+        RecurrenceRule.MONTHLY -> addMonthsOrNull(event.startDateIso, step)
         RecurrenceRule.NONE -> event.startDateIso
-      }
+      } ?: break
       if (occStart > effectiveSeriesEnd) break
-      val occEnd = addDays(occStart, durationDays)
+      val occEnd = addDaysOrNull(occStart, durationDays) ?: break
       if (overlapsRange(occStart, occEnd, rangeStartIso, rangeEndIso)) {
         results.add(
           CalendarDisplayItem.SchoolEventItem(
@@ -403,7 +479,7 @@ object CalendarDateUtils {
     todayIso: String,
     windowDaysAhead: Long = 7L,
   ): List<LocalReminderItem> {
-    val horizonIso = addDays(todayIso, windowDaysAhead)
+    val horizonIso = addDaysOrNull(todayIso, windowDaysAhead) ?: return emptyList()
     val reminders = mutableListOf<LocalReminderItem>()
 
     events
@@ -437,6 +513,7 @@ object CalendarDateUtils {
           (it.status == TaskStatus.NEW || it.status == TaskStatus.IN_PROGRESS) &&
           it.reminderMinutesBefore != null &&
           !it.reminderDismissed &&
+          parseIsoDateOrNull(it.dueDateIso) != null &&
           it.dueDateIso <= horizonIso
       }
       .forEach { task ->

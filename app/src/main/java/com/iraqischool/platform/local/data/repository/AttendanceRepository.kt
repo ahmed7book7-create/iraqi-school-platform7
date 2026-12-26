@@ -1,6 +1,5 @@
 package com.iraqischool.platform.local.data.repository
 
-import android.database.sqlite.SQLiteConstraintException
 import com.iraqischool.platform.core.model.SchoolRole
 import com.iraqischool.platform.local.data.db.AttendanceDao
 import com.iraqischool.platform.local.data.db.LocalAttendanceRecordEntity
@@ -14,6 +13,8 @@ import com.iraqischool.platform.local.model.LocalAccessDecision
 import com.iraqischool.platform.local.model.LocalDateValidator
 import com.iraqischool.platform.local.model.ModuleAction
 import com.iraqischool.platform.local.model.SchoolModule
+import com.iraqischool.platform.local.security.TeacherScope
+import com.iraqischool.platform.local.security.TeacherScopeResolver
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
@@ -21,8 +22,8 @@ import java.util.UUID
 
 /**
  * Operational repository for Section 4: Attendance & Absence Management.
- * Enforces [LocalAuthorizationGuard] on ALL reads, creates, updates, and deletes,
- * validates cross-entity school/year/grade/section/student consistency,
+ * Enforces [LocalAuthorizationGuard] AND fail-closed [TeacherScopeResolver] isolation on ALL reads,
+ * creates, updates, and deletes, validates cross-entity school/year/grade/section/student consistency,
  * prevents duplicate student attendance on the same day, and records audit logs.
  */
 class AttendanceRepository(
@@ -33,16 +34,25 @@ class AttendanceRepository(
   private val authGuard: LocalAuthorizationGuard = DefaultLocalAuthorizationGuard,
   private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
   private val idGenerator: () -> String = { UUID.randomUUID().toString() },
+  private val teacherScopeResolver: TeacherScopeResolver? = null,
 ) : AttendanceRepositoryContract {
 
   fun observeAttendanceRecords(
     schoolId: String,
     actorRole: SchoolRole,
+    actorProfileId: String? = null,
   ): Flow<LocalRepositoryResult<List<AttendanceRecordModel>>> {
     val decision = authGuard.check(actorRole, SchoolModule.ATTENDANCE_ABSENCE, ModuleAction.VIEW)
     if (decision is LocalAccessDecision.Denied) {
       return flowOf(LocalRepositoryResult.Denied(decision))
     }
+
+    val scopeFlow = TeacherScopeResolver.observeOrFailClosed(
+      resolver = teacherScopeResolver,
+      schoolId = schoolId,
+      actorRole = actorRole,
+      actorProfileId = actorProfileId,
+    )
 
     val lookupsFlow = combine(
       schoolDao.observeAcademicYears(schoolId),
@@ -54,16 +64,34 @@ class AttendanceRepository(
     }
 
     return combine(
+      scopeFlow,
       attendanceDao.observeAttendanceRecords(schoolId),
       lookupsFlow,
-    ) { records, lookups ->
+    ) { scope, records, lookups ->
+      if (scope is TeacherScope.EmptyBlockedScope) {
+        return@combine LocalRepositoryResult.Denied(
+          TeacherScopeResolver.toDenied(SchoolModule.ATTENDANCE_ABSENCE, ModuleAction.VIEW, scope),
+        )
+      }
+
+      val scopedRecords = if (scope is TeacherScope.Scoped) {
+        records.filter { scope.allowsSection(it.sectionId, it.academicYearId) }
+      } else {
+        records
+      }
+      val scopedStudents = if (scope is TeacherScope.Scoped) {
+        lookups.students.filter { scope.allowsSection(it.sectionId, it.academicYearId) }
+      } else {
+        lookups.students
+      }
+
       val yearMap = lookups.years.associateBy { it.id }
       val gradeMap = lookups.grades.associateBy { it.id }
       val sectionMap = lookups.sections.associateBy { it.id }
-      val studentMap = lookups.students.associateBy { it.id }
+      val studentMap = scopedStudents.associateBy { it.id }
 
       LocalRepositoryResult.Success(
-        records.map { r ->
+        scopedRecords.map { r ->
           val gradeName = gradeMap[r.gradeLevelId]?.nameAr ?: "غير محدد"
           val sectionName = sectionMap[r.sectionId]?.nameAr ?: "غير محدد"
           val student = studentMap[r.studentId]
@@ -103,43 +131,61 @@ class AttendanceRepository(
     expectedGradeLevelId: String? = null,
   ): LocalRepositoryResult<String> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.CREATE)?.let { return it }
+    val scope = resolveWriteScopeOrDeny(schoolId, actorRole, actorProfileId, ModuleAction.CREATE)
+    if (scope is LocalRepositoryResult.Denied) return scope
+    val teacherScope = (scope as? LocalRepositoryResult.Success)?.data
+
     val cleanDate = attendanceDateIso.trim()
     if (!LocalDateValidator.isValidIsoDate(cleanDate)) {
       return LocalRepositoryResult.ValidationError("صيغة التاريخ غير صالحة. استخدم YYYY-MM-DD.")
     }
 
-    val section = structureDao.getSectionById(schoolId, sectionId)
-      ?: return LocalRepositoryResult.ValidationError("الشعبة المحددة غير موجودة أو تتبع مدرسة أخرى.")
-    if (section.isArchived) {
-      return LocalRepositoryResult.ValidationError("لا يمكن تسجيل الحضور في شعبة مؤرشفة.")
-    }
-    if (expectedAcademicYearId != null && section.academicYearId != expectedAcademicYearId) {
-      return LocalRepositoryResult.ValidationError("العام الدراسي غير متوافق مع عام الشعبة المحددة.")
-    }
-    if (expectedGradeLevelId != null && section.gradeLevelId != expectedGradeLevelId) {
-      return LocalRepositoryResult.ValidationError("الصف الدراسي غير متوافق مع صف الشعبة المحددة.")
-    }
+    return runSafeDbWrite(
+      operation = "recordAttendance",
+      onConstraint = {
+        LocalRepositoryResult.ValidationError("سجل حضور الطالب مسجل مسبقاً لهذا اليوم ($cleanDate).")
+      },
+    ) {
+      val section = structureDao.getSectionById(schoolId, sectionId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("الشعبة المحددة غير موجودة أو تتبع مدرسة أخرى.")
+      if (teacherScope != null && !teacherScope.allowsSection(section.id, section.academicYearId)) {
+        val denied = TeacherScopeResolver.toOutOfScopeDenied(
+          SchoolModule.ATTENDANCE_ABSENCE,
+          ModuleAction.CREATE,
+          "لا يُسمح بتسجيل الحضور لشعبة خارج نطاق إسناد المعلم أو لعام دراسي غير حالي.",
+        )
+        audit(schoolId, actorProfileId, actorRole, "RECORD_ATTENDANCE", false, denied.reasonAr)
+        return@runSafeDbWrite LocalRepositoryResult.Denied(denied)
+      }
+      if (section.isArchived) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن تسجيل الحضور في شعبة مؤرشفة.")
+      }
+      if (expectedAcademicYearId != null && section.academicYearId != expectedAcademicYearId) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("العام الدراسي غير متوافق مع عام الشعبة المحددة.")
+      }
+      if (expectedGradeLevelId != null && section.gradeLevelId != expectedGradeLevelId) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("الصف الدراسي غير متوافق مع صف الشعبة المحددة.")
+      }
 
-    val student = studentDao.getStudentById(schoolId, studentId)
-      ?: return LocalRepositoryResult.ValidationError("الطالب المحدد غير موجود أو يتبع مدرسة أخرى.")
-    if (student.isArchived) {
-      return LocalRepositoryResult.ValidationError("لا يمكن تسجيل حضور لطالب مؤرشف.")
-    }
-    if (student.sectionId != section.id) {
-      return LocalRepositoryResult.ValidationError("الطالب لا ينتمي إلى الشعبة المحددة.")
-    }
-    if (student.gradeLevelId != section.gradeLevelId || student.academicYearId != section.academicYearId) {
-      return LocalRepositoryResult.ValidationError("بيانات صف الطالب أو عامه الدراسي غير متوافقة مع الشعبة.")
-    }
+      val student = studentDao.getStudentById(schoolId, studentId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("الطالب المحدد غير موجود أو يتبع مدرسة أخرى.")
+      if (student.isArchived) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن تسجيل حضور لطالب مؤرشف.")
+      }
+      if (student.sectionId != section.id) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("الطالب لا ينتمي إلى الشعبة المحددة.")
+      }
+      if (student.gradeLevelId != section.gradeLevelId || student.academicYearId != section.academicYearId) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("بيانات صف الطالب أو عامه الدراسي غير متوافقة مع الشعبة.")
+      }
 
-    val existing = attendanceDao.findByStudentAndDate(schoolId, student.id, cleanDate)
-    if (existing != null) {
-      return LocalRepositoryResult.ValidationError("تم تسجيل حضور الطالب «${student.fullName}» مسبقاً بتاريخ $cleanDate.")
-    }
+      val existing = attendanceDao.findByStudentAndDate(schoolId, student.id, cleanDate)
+      if (existing != null) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("تم تسجيل حضور الطالب «${student.fullName}» مسبقاً بتاريخ $cleanDate.")
+      }
 
-    val id = "att_${idGenerator()}"
-    val now = nowEpochMsProvider()
-    return try {
+      val id = "att_${idGenerator()}"
+      val now = nowEpochMsProvider()
       attendanceDao.insertRecord(
         LocalAttendanceRecordEntity(
           id = id,
@@ -167,8 +213,6 @@ class AttendanceRepository(
         summaryAr = "تسجيل حالة «${status.labelAr}» للطالب ${student.fullName} بتاريخ $cleanDate.",
       )
       LocalRepositoryResult.Success(id)
-    } catch (_: SQLiteConstraintException) {
-      LocalRepositoryResult.ValidationError("سجل حضور الطالب مسجل مسبقاً لهذا اليوم ($cleanDate).")
     }
   }
 
@@ -181,26 +225,41 @@ class AttendanceRepository(
     note: String,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.UPDATE)?.let { return it }
-    val existing = attendanceDao.getRecordById(schoolId, recordId)
-      ?: return LocalRepositoryResult.NotFound("سجل الحضور غير موجود.")
-    attendanceDao.updateRecord(
-      existing.copy(
-        status = newStatus.name,
-        note = note.trim(),
-        recordedByProfileId = actorProfileId,
-        recordedByRole = actorRole.name,
-        updatedAtEpochMs = nowEpochMsProvider(),
+    val scope = resolveWriteScopeOrDeny(schoolId, actorRole, actorProfileId, ModuleAction.UPDATE)
+    if (scope is LocalRepositoryResult.Denied) return scope
+    val teacherScope = (scope as? LocalRepositoryResult.Success)?.data
+
+    return runSafeDbWrite(operation = "updateAttendanceRecord") {
+      val existing = attendanceDao.getRecordById(schoolId, recordId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("سجل الحضور غير موجود.")
+      if (teacherScope != null && !teacherScope.allowsSection(existing.sectionId, existing.academicYearId)) {
+        val denied = TeacherScopeResolver.toOutOfScopeDenied(
+          SchoolModule.ATTENDANCE_ABSENCE,
+          ModuleAction.UPDATE,
+          "لا يُسمح بتعديل سجل حضور خارج نطاق إسناد المعلم أو لعام دراسي غير حالي.",
+        )
+        audit(schoolId, actorProfileId, actorRole, "UPDATE_ATTENDANCE", false, denied.reasonAr)
+        return@runSafeDbWrite LocalRepositoryResult.Denied(denied)
+      }
+      attendanceDao.updateRecord(
+        existing.copy(
+          status = newStatus.name,
+          note = note.trim(),
+          recordedByProfileId = actorProfileId,
+          recordedByRole = actorRole.name,
+          updatedAtEpochMs = nowEpochMsProvider(),
+        )
       )
-    )
-    audit(
-      schoolId = schoolId,
-      actorProfileId = actorProfileId,
-      actorRole = actorRole,
-      action = "UPDATE_ATTENDANCE",
-      allowed = true,
-      summaryAr = "تعديل سجل الحضور (${existing.attendanceDateIso}) إلى «${newStatus.labelAr}».",
-    )
-    return LocalRepositoryResult.Success(Unit)
+      audit(
+        schoolId = schoolId,
+        actorProfileId = actorProfileId,
+        actorRole = actorRole,
+        action = "UPDATE_ATTENDANCE",
+        allowed = true,
+        summaryAr = "تعديل سجل الحضور (${existing.attendanceDateIso}) إلى «${newStatus.labelAr}».",
+      )
+      LocalRepositoryResult.Success(Unit)
+    }
   }
 
   suspend fun deleteAttendanceRecord(
@@ -210,18 +269,57 @@ class AttendanceRepository(
     recordId: String,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.DELETE)?.let { return it }
-    val existing = attendanceDao.getRecordById(schoolId, recordId)
-      ?: return LocalRepositoryResult.NotFound("سجل الحضور غير موجود.")
-    attendanceDao.deleteRecord(schoolId, recordId)
-    audit(
-      schoolId = schoolId,
-      actorProfileId = actorProfileId,
-      actorRole = actorRole,
-      action = "DELETE_ATTENDANCE",
-      allowed = true,
-      summaryAr = "حذف سجل حضور بتاريخ ${existing.attendanceDateIso} للطالب (${existing.studentId}).",
-    )
-    return LocalRepositoryResult.Success(Unit)
+    return runSafeDbWrite(operation = "deleteAttendanceRecord") {
+      val existing = attendanceDao.getRecordById(schoolId, recordId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("سجل الحضور غير موجود.")
+      val deletedRows = attendanceDao.deleteRecord(schoolId, recordId)
+      if (deletedRows == 0) {
+        return@runSafeDbWrite LocalRepositoryResult.NotFound("سجل الحضور غير موجود.")
+      }
+      audit(
+        schoolId = schoolId,
+        actorProfileId = actorProfileId,
+        actorRole = actorRole,
+        action = "DELETE_ATTENDANCE",
+        allowed = true,
+        summaryAr = "حذف سجل حضور (${existing.id}) بتاريخ ${existing.attendanceDateIso} للحالة «${AttendanceStatus.fromWire(existing.status).labelAr}».",
+      )
+      LocalRepositoryResult.Success(Unit)
+    }
+  }
+
+  private suspend fun resolveWriteScopeOrDeny(
+    schoolId: String,
+    actorRole: SchoolRole,
+    actorProfileId: String,
+    action: ModuleAction,
+  ): LocalRepositoryResult<TeacherScope.Scoped?> {
+    if (actorRole != SchoolRole.TEACHER) return LocalRepositoryResult.Success(null)
+    return when (
+      val resolved = TeacherScopeResolver.resolveOrFailClosed(
+        resolver = teacherScopeResolver,
+        schoolId = schoolId,
+        actorRole = actorRole,
+        actorProfileId = actorProfileId,
+      )
+    ) {
+      is TeacherScope.EmptyBlockedScope -> {
+        val denied = TeacherScopeResolver.toDenied(SchoolModule.ATTENDANCE_ABSENCE, action, resolved)
+        audit(schoolId, actorProfileId, actorRole, action.name, false, denied.reasonAr)
+        LocalRepositoryResult.Denied(denied)
+      }
+      is TeacherScope.Scoped -> {
+        if (!resolved.canWrite) {
+          val denied = TeacherScopeResolver.toReadOnlyDenied(SchoolModule.ATTENDANCE_ABSENCE, action)
+          audit(schoolId, actorProfileId, actorRole, action.name, false, denied.reasonAr)
+          LocalRepositoryResult.Denied(denied)
+        } else {
+          LocalRepositoryResult.Success(resolved)
+        }
+      }
+      is TeacherScope.FullSchoolScope,
+      is TeacherScope.RoleWithoutTeacherScope -> LocalRepositoryResult.Success(null)
+    }
   }
 
   private suspend fun denyIfNotAllowed(
@@ -246,19 +344,21 @@ class AttendanceRepository(
     allowed: Boolean,
     summaryAr: String,
   ) {
-    schoolDao.insertAuditLog(
-      LocalAuditLogEntity(
-        id = "audit_${idGenerator()}",
-        schoolId = schoolId,
-        actorProfileId = actorProfileId,
-        actorRole = actorRole.name,
-        module = SchoolModule.ATTENDANCE_ABSENCE.name,
-        action = action,
-        allowed = allowed,
-        summaryAr = summaryAr,
-        createdAtEpochMs = nowEpochMsProvider(),
+    safeAuditWrite(operation = "attendanceAudit:$action") {
+      schoolDao.insertAuditLog(
+        LocalAuditLogEntity(
+          id = "audit_${idGenerator()}",
+          schoolId = schoolId,
+          actorProfileId = actorProfileId,
+          actorRole = actorRole.name,
+          module = SchoolModule.ATTENDANCE_ABSENCE.name,
+          action = action,
+          allowed = allowed,
+          summaryAr = summaryAr,
+          createdAtEpochMs = nowEpochMsProvider(),
+        )
       )
-    )
+    }
   }
 
   private data class LookupBundle(

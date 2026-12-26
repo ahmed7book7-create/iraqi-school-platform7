@@ -3,20 +3,16 @@ package com.iraqischool.platform.local.ui.education
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import com.iraqischool.platform.local.ui.UnifiedArabicDateField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -35,6 +31,10 @@ import com.iraqischool.platform.local.model.QuestionType
 import com.iraqischool.platform.local.model.SectionModel
 import com.iraqischool.platform.local.model.StudentModel
 import com.iraqischool.platform.local.model.SubjectModel
+import com.iraqischool.platform.local.ui.SafeAlertDialogFrame
+import com.iraqischool.platform.local.ui.SafeDialogCancelButton
+import com.iraqischool.platform.local.ui.SafeDialogErrorBanner
+import com.iraqischool.platform.local.ui.SafeDialogSaveButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,17 +45,19 @@ fun <T> EduDropdownField(
   itemLabel: (T) -> String,
   onSelect: (T) -> Unit,
   modifier: Modifier = Modifier,
+  enabled: Boolean = true,
 ) {
   var expanded by remember { mutableStateOf(false) }
   ExposedDropdownMenuBox(
-    expanded = expanded,
-    onExpandedChange = { expanded = !expanded },
+    expanded = expanded && enabled,
+    onExpandedChange = { if (enabled) expanded = !expanded },
     modifier = modifier.fillMaxWidth(),
   ) {
     OutlinedTextField(
       value = selectedLabel,
       onValueChange = {},
       readOnly = true,
+      enabled = enabled,
       singleLine = true,
       label = { Text(label) },
       trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
@@ -63,7 +65,7 @@ fun <T> EduDropdownField(
         .fillMaxWidth()
         .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
     )
-    ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+    ExposedDropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
       items.forEach { item ->
         DropdownMenuItem(
           text = { Text(itemLabel(item)) },
@@ -99,6 +101,8 @@ fun CreateLessonPlanDialog(
     homework: String,
     status: LessonPlanStatus,
   ) -> Unit,
+  isSaving: Boolean = false,
+  externalErrorAr: String? = null,
 ) {
   var yearId by remember { mutableStateOf(academicYears.firstOrNull { it.isCurrent }?.id ?: academicYears.firstOrNull()?.id.orEmpty()) }
   var gradeId by remember { mutableStateOf(gradeLevels.firstOrNull()?.id.orEmpty()) }
@@ -117,24 +121,27 @@ fun CreateLessonPlanDialog(
   var status by remember { mutableStateOf(LessonPlanStatus.DRAFT) }
   var errorText by remember { mutableStateOf<String?>(null) }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
+  SafeAlertDialogFrame(
+    onDismissRequest = { if (!isSaving) onDismiss() },
     title = { Text("خطة درس جديدة") },
     text = {
       Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        SafeDialogErrorBanner(errorText ?: externalErrorAr)
         OutlinedTextField(
           value = title,
           onValueChange = { title = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("عنوان الدرس") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("plan_title_input"),
         )
         OutlinedTextField(
           value = unitName,
-          onValueChange = { unitName = it },
+          onValueChange = { unitName = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("الوحدة / الفصل") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
@@ -144,14 +151,16 @@ fun CreateLessonPlanDialog(
           selectedLabel = academicYears.firstOrNull { it.id == yearId }?.label ?: "اختر العام",
           items = academicYears,
           itemLabel = { it.label },
-          onSelect = { yearId = it.id; sectionId = null },
+          onSelect = { yearId = it.id; sectionId = null; errorText = null },
+          enabled = !isSaving,
         )
         EduDropdownField(
           label = "الصف",
           selectedLabel = gradeLevels.firstOrNull { it.id == gradeId }?.nameAr ?: "اختر الصف",
           items = gradeLevels,
           itemLabel = { it.nameAr },
-          onSelect = { gradeId = it.id; sectionId = null },
+          onSelect = { gradeId = it.id; sectionId = null; errorText = null },
+          enabled = !isSaving,
         )
         if (matchingSections.isNotEmpty()) {
           val options = listOf<SectionModel?>(null) + matchingSections
@@ -160,7 +169,8 @@ fun CreateLessonPlanDialog(
             selectedLabel = matchingSections.firstOrNull { it.id == sectionId }?.nameAr ?: "جميع شعب الصف",
             items = options,
             itemLabel = { it?.nameAr ?: "جميع شعب الصف" },
-            onSelect = { sectionId = it?.id },
+            onSelect = { sectionId = it?.id; errorText = null },
+            enabled = !isSaving,
           )
         }
         EduDropdownField(
@@ -168,18 +178,20 @@ fun CreateLessonPlanDialog(
           selectedLabel = subjects.firstOrNull { it.id == subjectId }?.nameAr ?: "اختر المادة",
           items = subjects,
           itemLabel = { it.nameAr },
-          onSelect = { subjectId = it.id },
+          onSelect = { subjectId = it.id; errorText = null },
+          enabled = !isSaving,
         )
-        OutlinedTextField(
+        UnifiedArabicDateField(
           value = dateIso,
           onValueChange = { dateIso = it; errorText = null },
-          label = { Text("تاريخ الدرس (YYYY-MM-DD)") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
+          enabled = !isSaving,
+          label = "تاريخ الدرس",
+          fieldTestTag = "lesson_plan_date_input",
         )
         OutlinedTextField(
           value = durationText,
-          onValueChange = { durationText = it.filter(Char::isDigit) },
+          onValueChange = { durationText = it.filter(Char::isDigit); errorText = null },
+          enabled = !isSaving,
           label = { Text("المدة بالدقائق") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
@@ -189,45 +201,50 @@ fun CreateLessonPlanDialog(
           selectedLabel = status.labelAr,
           items = LessonPlanStatus.entries,
           itemLabel = { it.labelAr },
-          onSelect = { status = it },
+          onSelect = { status = it; errorText = null },
+          enabled = !isSaving,
         )
         OutlinedTextField(
           value = objectives,
-          onValueChange = { objectives = it },
+          onValueChange = { objectives = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("الأهداف التعليمية") },
           modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
           value = activities,
-          onValueChange = { activities = it },
+          onValueChange = { activities = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("الأنشطة الصفية") },
           modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
           value = homework,
-          onValueChange = { homework = it },
+          onValueChange = { homework = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("الواجب البيتي") },
           modifier = Modifier.fillMaxWidth(),
         )
-        errorText?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
       }
     },
     confirmButton = {
-      Button(
+      SafeDialogSaveButton(
+        label = "حفظ الخطة",
+        isSaving = isSaving,
         onClick = {
-          val dur = durationText.toIntOrNull()
+          if (isSaving) return@SafeDialogSaveButton
+          val dur = durationText.trim().toIntOrNull()
           if (title.trim().length < 2 || yearId.isBlank() || gradeId.isBlank() || subjectId.isBlank() || dur == null || dur !in 1..240) {
             errorText = "تحقق من العنوان والصف والمادة ومدة الدرس (1–240 دقيقة)."
           } else {
+            errorText = null
             onConfirm(yearId, gradeId, subjectId, sectionId, title, unitName, dateIso, dur, objectives, activities, homework, status)
           }
         },
-        modifier = Modifier.height(48.dp).testTag("plan_save_button"),
-      ) { Text("حفظ الخطة") }
+        modifier = Modifier.testTag("plan_save_button"),
+      )
     },
-    dismissButton = {
-      TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("إلغاء") }
-    },
+    dismissButton = { SafeDialogCancelButton(isSaving = isSaving, onDismiss = onDismiss) },
   )
 }
 
@@ -248,6 +265,8 @@ fun CreateQuestionDialog(
     correctAnswer: String,
     marks: Double,
   ) -> Unit,
+  isSaving: Boolean = false,
+  externalErrorAr: String? = null,
 ) {
   var yearId by remember { mutableStateOf(academicYears.firstOrNull { it.isCurrent }?.id ?: academicYears.firstOrNull()?.id.orEmpty()) }
   var gradeId by remember { mutableStateOf(gradeLevels.firstOrNull()?.id.orEmpty()) }
@@ -260,52 +279,59 @@ fun CreateQuestionDialog(
   var marksText by remember { mutableStateOf("5") }
   var errorText by remember { mutableStateOf<String?>(null) }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
+  SafeAlertDialogFrame(
+    onDismissRequest = { if (!isSaving) onDismiss() },
     title = { Text("إضافة سؤال لبنك الأسئلة") },
     text = {
       Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        SafeDialogErrorBanner(errorText ?: externalErrorAr)
         EduDropdownField(
           label = "الصف",
           selectedLabel = gradeLevels.firstOrNull { it.id == gradeId }?.nameAr ?: "اختر الصف",
           items = gradeLevels,
           itemLabel = { it.nameAr },
-          onSelect = { gradeId = it.id },
+          onSelect = { gradeId = it.id; errorText = null },
+          enabled = !isSaving,
         )
         EduDropdownField(
           label = "المادة",
           selectedLabel = subjects.firstOrNull { it.id == subjectId }?.nameAr ?: "اختر المادة",
           items = subjects,
           itemLabel = { it.nameAr },
-          onSelect = { subjectId = it.id },
+          onSelect = { subjectId = it.id; errorText = null },
+          enabled = !isSaving,
         )
         EduDropdownField(
           label = "نوع السؤال",
           selectedLabel = qType.labelAr,
           items = QuestionType.entries,
           itemLabel = { it.labelAr },
-          onSelect = { qType = it },
+          onSelect = { qType = it; errorText = null },
+          enabled = !isSaving,
         )
         EduDropdownField(
           label = "مستوى الصعوبة",
           selectedLabel = difficulty.labelAr,
           items = QuestionDifficulty.entries,
           itemLabel = { it.labelAr },
-          onSelect = { difficulty = it },
+          onSelect = { difficulty = it; errorText = null },
+          enabled = !isSaving,
         )
         OutlinedTextField(
           value = questionText,
           onValueChange = { questionText = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("نص السؤال") },
           modifier = Modifier.fillMaxWidth().testTag("question_text_input"),
         )
         if (qType == QuestionType.MULTIPLE_CHOICE) {
           OutlinedTextField(
             value = optionsText,
-            onValueChange = { optionsText = it },
+            onValueChange = { optionsText = it; errorText = null },
+            enabled = !isSaving,
             label = { Text("الخيارات (مفصولة بسطر أو فاصلة)") },
             modifier = Modifier.fillMaxWidth(),
           )
@@ -313,35 +339,38 @@ fun CreateQuestionDialog(
         OutlinedTextField(
           value = correctAnswer,
           onValueChange = { correctAnswer = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("الإجابة النموذجية") },
           modifier = Modifier.fillMaxWidth().testTag("question_answer_input"),
         )
         OutlinedTextField(
           value = marksText,
-          onValueChange = { marksText = it },
+          onValueChange = { marksText = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("الدرجة (أكبر من 0 حتى 100)") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
-        errorText?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
       }
     },
     confirmButton = {
-      Button(
+      SafeDialogSaveButton(
+        label = "حفظ السؤال",
+        isSaving = isSaving,
         onClick = {
+          if (isSaving) return@SafeDialogSaveButton
           val marks = marksText.trim().toDoubleOrNull()
           if (questionText.trim().length < 5 || correctAnswer.trim().isEmpty() || marks == null || !marks.isFinite() || marks <= 0.0 || marks > 100.0) {
             errorText = "تحقق من نص السؤال والإجابة النموذجية والدرجة (0 < الدرجة ≤ 100)."
           } else {
+            errorText = null
             onConfirm(yearId, gradeId, subjectId, questionText, qType, difficulty, optionsText, correctAnswer, marks)
           }
         },
-        modifier = Modifier.height(48.dp).testTag("question_save_button"),
-      ) { Text("حفظ السؤال") }
+        modifier = Modifier.testTag("question_save_button"),
+      )
     },
-    dismissButton = {
-      TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("إلغاء") }
-    },
+    dismissButton = { SafeDialogCancelButton(isSaving = isSaving, onDismiss = onDismiss) },
   )
 }
 
@@ -362,6 +391,8 @@ fun CreateClassroomNoteDialog(
     observation: String,
     recommendedAction: String,
   ) -> Unit,
+  isSaving: Boolean = false,
+  externalErrorAr: String? = null,
 ) {
   var sectionId by remember { mutableStateOf(sections.firstOrNull()?.id.orEmpty()) }
   val sectionStudents = remember(students, sectionId) { students.filter { it.sectionId == sectionId && !it.isArchived } }
@@ -374,85 +405,94 @@ fun CreateClassroomNoteDialog(
   var recommendedAction by remember { mutableStateOf("") }
   var errorText by remember { mutableStateOf<String?>(null) }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
+  SafeAlertDialogFrame(
+    onDismissRequest = { if (!isSaving) onDismiss() },
     title = { Text("ملاحظة تقييم صفي جديدة") },
     text = {
       Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        SafeDialogErrorBanner(errorText ?: externalErrorAr)
         EduDropdownField(
           label = "الشعبة",
           selectedLabel = sections.firstOrNull { it.id == sectionId }?.let { "${it.gradeLevelNameAr} — ${it.nameAr}" } ?: "اختر الشعبة",
           items = sections,
           itemLabel = { "${it.gradeLevelNameAr} — ${it.nameAr}" },
-          onSelect = { sectionId = it.id },
+          onSelect = { sectionId = it.id; errorText = null },
+          enabled = !isSaving,
         )
         EduDropdownField(
           label = "الطالب",
           selectedLabel = sectionStudents.firstOrNull { it.id == studentId }?.fullName ?: "لا يوجد طلاب في الشعبة",
           items = sectionStudents,
           itemLabel = { "${it.fullName} (${it.studentCode})" },
-          onSelect = { studentId = it.id },
+          onSelect = { studentId = it.id; errorText = null },
+          enabled = !isSaving,
         )
         EduDropdownField(
           label = "المادة",
           selectedLabel = subjects.firstOrNull { it.id == subjectId }?.nameAr ?: "اختر المادة",
           items = subjects,
           itemLabel = { it.nameAr },
-          onSelect = { subjectId = it.id },
+          onSelect = { subjectId = it.id; errorText = null },
+          enabled = !isSaving,
         )
         EduDropdownField(
           label = "تصنيف الملاحظة",
           selectedLabel = category.labelAr,
           items = AssessmentNoteCategory.entries,
           itemLabel = { it.labelAr },
-          onSelect = { category = it },
+          onSelect = { category = it; errorText = null },
+          enabled = !isSaving,
         )
         EduDropdownField(
           label = "التقييم (1–5)",
           selectedLabel = "$rating من 5",
           items = listOf(1, 2, 3, 4, 5),
           itemLabel = { "$it من 5" },
-          onSelect = { rating = it },
+          onSelect = { rating = it; errorText = null },
+          enabled = !isSaving,
         )
-        OutlinedTextField(
+        UnifiedArabicDateField(
           value = noteDateIso,
-          onValueChange = { noteDateIso = it },
-          label = { Text("التاريخ (YYYY-MM-DD)") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
+          onValueChange = { noteDateIso = it; errorText = null },
+          enabled = !isSaving,
+          label = "تاريخ الملاحظة",
+          fieldTestTag = "note_date_input",
         )
         OutlinedTextField(
           value = observation,
           onValueChange = { observation = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("الملاحظة الصفية") },
           modifier = Modifier.fillMaxWidth().testTag("note_observation_input"),
         )
         OutlinedTextField(
           value = recommendedAction,
-          onValueChange = { recommendedAction = it },
+          onValueChange = { recommendedAction = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("الإجراء أو التوصية المقترحة") },
           modifier = Modifier.fillMaxWidth(),
         )
-        errorText?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
       }
     },
     confirmButton = {
-      Button(
+      SafeDialogSaveButton(
+        label = "حفظ الملاحظة",
+        isSaving = isSaving,
         onClick = {
+          if (isSaving) return@SafeDialogSaveButton
           if (sectionId.isBlank() || studentId.isBlank() || subjectId.isBlank() || observation.trim().length < 3) {
             errorText = "يرجى اختيار الشعبة والطالب والمادة وكتابة ملاحظة واضحة."
           } else {
+            errorText = null
             onConfirm(sectionId, subjectId, studentId, noteDateIso, category, rating, observation, recommendedAction)
           }
         },
-        modifier = Modifier.height(48.dp).testTag("note_save_button"),
-      ) { Text("حفظ الملاحظة") }
+        modifier = Modifier.testTag("note_save_button"),
+      )
     },
-    dismissButton = {
-      TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("إلغاء") }
-    },
+    dismissButton = { SafeDialogCancelButton(isSaving = isSaving, onDismiss = onDismiss) },
   )
 }

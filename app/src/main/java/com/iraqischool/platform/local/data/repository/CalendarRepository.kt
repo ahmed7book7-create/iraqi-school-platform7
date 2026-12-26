@@ -20,6 +20,8 @@ import com.iraqischool.platform.local.model.RecurrenceRule
 import com.iraqischool.platform.local.model.SchoolModule
 import com.iraqischool.platform.local.security.CalendarTasksPermissionRules
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
+import com.iraqischool.platform.local.security.TeacherScope
+import com.iraqischool.platform.local.security.TeacherScopeResolver
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
@@ -49,26 +51,43 @@ class CalendarRepository(
   private val calendarDao: CalendarEventDao,
   private val gradesDao: GradesExamsDao,
   private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
+  private val teacherScopeResolver: TeacherScopeResolver? = null,
 ) {
 
   fun observeEvents(
     schoolId: String,
     actorRole: SchoolRole,
+    actorProfileId: String? = null,
   ): Flow<LocalRepositoryResult<List<CalendarEventModel>>> {
     val decision = LocalPermissionPolicy.evaluate(actorRole, SchoolModule.CALENDAR_TASKS, ModuleAction.VIEW)
     if (decision is com.iraqischool.platform.local.model.LocalAccessDecision.Denied) {
       return flowOf(LocalRepositoryResult.Denied(decision))
     }
+    val scopeFlow = TeacherScopeResolver.observeOrFailClosed(teacherScopeResolver, schoolId, actorRole, actorProfileId)
     return combine(
+      scopeFlow,
       calendarDao.observeEvents(schoolId),
       schoolDao.observeAcademicYears(schoolId),
       structureDao.observeGradeLevels(schoolId),
       structureDao.observeSections(schoolId),
-    ) { entities, years, grades, sections ->
+    ) { scope, entities, years, grades, sections ->
+      if (scope is TeacherScope.EmptyBlockedScope) {
+        return@combine LocalRepositoryResult.Denied(
+          TeacherScopeResolver.toDenied(SchoolModule.CALENDAR_TASKS, ModuleAction.VIEW, scope),
+        )
+      }
+      val visibleEntities = if (scope is TeacherScope.Scoped) {
+        entities.filter { e ->
+          e.academicYearId == scope.academicYearId &&
+            (e.sectionId.isNullOrBlank() || e.sectionId in scope.assignedSectionIds)
+        }
+      } else {
+        entities
+      }
       val yearMap = years.associateBy { it.id }
       val gradeMap = grades.associateBy { it.id }
       val sectionMap = sections.associateBy { it.id }
-      val models = entities.map { e ->
+      val models = visibleEntities.map { e ->
         CalendarEventModel(
           id = e.id,
           schoolId = e.schoolId,
@@ -111,21 +130,30 @@ class CalendarRepository(
   fun observeLinkedExams(
     schoolId: String,
     actorRole: SchoolRole,
+    actorProfileId: String? = null,
   ): Flow<List<CalendarDisplayItem.LinkedExamItem>> {
     if (!CalendarTasksPermissionRules.canViewLinkedExams(actorRole)) {
       return flowOf(emptyList())
     }
+    val scopeFlow = TeacherScopeResolver.observeOrFailClosed(teacherScopeResolver, schoolId, actorRole, actorProfileId)
     return combine(
+      scopeFlow,
       gradesDao.observeExams(schoolId),
       structureDao.observeGradeLevels(schoolId),
       structureDao.observeSections(schoolId),
       structureDao.observeSubjects(schoolId),
-    ) { exams, grades, sections, subjects ->
+    ) { scope, exams, grades, sections, subjects ->
+      if (scope is TeacherScope.EmptyBlockedScope) {
+        return@combine emptyList()
+      }
       val gradeMap = grades.associateBy { it.id }
       val sectionMap = sections.associateBy { it.id }
       val subjectMap = subjects.associateBy { it.id }
       exams
         .filter { !it.isArchived }
+        .filter { ex ->
+          scope !is TeacherScope.Scoped || scope.allowsPair(ex.sectionId, ex.subjectId, ex.academicYearId)
+        }
         .map { ex ->
           CalendarDisplayItem.LinkedExamItem(
             examId = ex.id,
@@ -161,45 +189,56 @@ class CalendarRepository(
       return LocalRepositoryResult.Denied(denied)
     }
 
-    val validation = validateEventInput(schoolId, input)
-    if (validation is LocalRepositoryResult.ValidationError) return validation
-    val resolvedGradeId = (validation as LocalRepositoryResult.Success).data
+    return runSafeDbWrite(operation = "createEvent") {
+      val validation = validateEventInput(schoolId, input)
+      if (validation is LocalRepositoryResult.ValidationError) return@runSafeDbWrite validation
+      val resolvedGradeId = (validation as LocalRepositoryResult.Success).data
 
-    val now = nowEpochMsProvider()
-    val id = "evt_${UUID.randomUUID().toString().take(12)}"
-    val cleanStartTime = if (input.isAllDay) null else input.startTimeHm?.trim()?.takeIf { it.isNotEmpty() }
-    val cleanEndTime = if (input.isAllDay) null else input.endTimeHm?.trim()?.takeIf { it.isNotEmpty() }
-    val cleanRecurrenceEnd = if (input.recurrenceRule == RecurrenceRule.NONE) null else input.recurrenceEndDateIso?.trim()?.takeIf { it.isNotEmpty() }
+      checkTeacherEventScope(
+        schoolId = schoolId,
+        actorRole = actorRole,
+        actorProfileId = actorProfileId,
+        action = ModuleAction.CREATE,
+        academicYearId = input.academicYearId,
+        sectionId = input.sectionId?.takeIf { it.isNotBlank() },
+      )?.let { return@runSafeDbWrite it }
 
-    val entity = LocalCalendarEventEntity(
-      id = id,
-      schoolId = schoolId,
-      academicYearId = input.academicYearId,
-      gradeLevelId = resolvedGradeId,
-      sectionId = input.sectionId?.takeIf { it.isNotBlank() },
-      title = input.title.trim(),
-      description = input.description.trim(),
-      eventType = input.eventType.name,
-      location = input.location.trim(),
-      startDateIso = input.startDateIso.trim(),
-      endDateIso = input.endDateIso.trim(),
-      startTimeHm = cleanStartTime,
-      endTimeHm = cleanEndTime,
-      isAllDay = input.isAllDay,
-      recurrenceRule = input.recurrenceRule.name,
-      recurrenceEndDateIso = cleanRecurrenceEnd,
-      status = CalendarEventStatus.ACTIVE.name,
-      reminderMinutesBefore = input.reminderMinutesBefore,
-      reminderDismissed = false,
-      createdByProfileId = actorProfileId,
-      createdByRole = actorRole.name,
-      isDemoData = false,
-      createdAtEpochMs = now,
-      updatedAtEpochMs = now,
-    )
-    calendarDao.insertEvent(entity)
-    audit(schoolId, actorProfileId, actorRole, "CREATE_EVENT", true, "تم إنشاء الحدث «${entity.title}» (${input.eventType.labelAr}) بتاريخ ${entity.startDateIso}.")
-    return LocalRepositoryResult.Success(id)
+      val now = nowEpochMsProvider()
+      val id = "evt_${UUID.randomUUID().toString().take(12)}"
+      val cleanStartTime = if (input.isAllDay) null else input.startTimeHm?.trim()?.takeIf { it.isNotEmpty() }
+      val cleanEndTime = if (input.isAllDay) null else input.endTimeHm?.trim()?.takeIf { it.isNotEmpty() }
+      val cleanRecurrenceEnd = if (input.recurrenceRule == RecurrenceRule.NONE) null else input.recurrenceEndDateIso?.trim()?.takeIf { it.isNotEmpty() }
+
+      val entity = LocalCalendarEventEntity(
+        id = id,
+        schoolId = schoolId,
+        academicYearId = input.academicYearId,
+        gradeLevelId = resolvedGradeId,
+        sectionId = input.sectionId?.takeIf { it.isNotBlank() },
+        title = input.title.trim(),
+        description = input.description.trim(),
+        eventType = input.eventType.name,
+        location = input.location.trim(),
+        startDateIso = input.startDateIso.trim(),
+        endDateIso = input.endDateIso.trim(),
+        startTimeHm = cleanStartTime,
+        endTimeHm = cleanEndTime,
+        isAllDay = input.isAllDay,
+        recurrenceRule = input.recurrenceRule.name,
+        recurrenceEndDateIso = cleanRecurrenceEnd,
+        status = CalendarEventStatus.ACTIVE.name,
+        reminderMinutesBefore = input.reminderMinutesBefore,
+        reminderDismissed = false,
+        createdByProfileId = actorProfileId,
+        createdByRole = actorRole.name,
+        isDemoData = false,
+        createdAtEpochMs = now,
+        updatedAtEpochMs = now,
+      )
+      calendarDao.insertEvent(entity)
+      audit(schoolId, actorProfileId, actorRole, "CREATE_EVENT", true, "تم إنشاء الحدث «${entity.title}» (${input.eventType.labelAr}) بتاريخ ${entity.startDateIso}.")
+      LocalRepositoryResult.Success(id)
+    }
   }
 
   suspend fun updateEvent(
@@ -208,14 +247,20 @@ class CalendarRepository(
     actorProfileId: String,
     eventId: String,
     input: CalendarEventInput,
-  ): LocalRepositoryResult<Unit> {
+  ): LocalRepositoryResult<Unit> = runSafeDbWrite(operation = "updateEvent") {
     val existing = calendarDao.getEventById(schoolId, eventId)
-      ?: return LocalRepositoryResult.NotFound("الحدث المطلوب غير موجود.")
+      ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الحدث المطلوب غير موجود.")
 
     val existingType = runCatching { CalendarEventType.valueOf(existing.eventType) }.getOrDefault(CalendarEventType.SCHOOL_EVENT)
     val creatorRole = runCatching { SchoolRole.valueOf(existing.createdByRole) }.getOrDefault(SchoolRole.PRINCIPAL)
 
-    if (!CalendarTasksPermissionRules.canEditExistingEvent(actorRole, existingType, creatorRole) ||
+    if (!CalendarTasksPermissionRules.canEditExistingEventByProfile(
+        actorRole = actorRole,
+        actorProfileId = actorProfileId,
+        eventType = existingType,
+        createdByRole = creatorRole,
+        createdByProfileId = existing.createdByProfileId,
+      ) ||
       !CalendarTasksPermissionRules.canCreateOrManageEventType(actorRole, input.eventType)
     ) {
       val denied = CalendarTasksPermissionRules.denied(
@@ -224,12 +269,29 @@ class CalendarRepository(
         reasonAr = "لا تملك صلاحية تعديل هذا الحدث المدرسي.",
       )
       audit(schoolId, actorProfileId, actorRole, "UPDATE_EVENT", false, "${denied.reasonAr} (${existing.title})")
-      return LocalRepositoryResult.Denied(denied)
+      return@runSafeDbWrite LocalRepositoryResult.Denied(denied)
     }
 
     val validation = validateEventInput(schoolId, input)
-    if (validation is LocalRepositoryResult.ValidationError) return validation
+    if (validation is LocalRepositoryResult.ValidationError) return@runSafeDbWrite validation
     val resolvedGradeId = (validation as LocalRepositoryResult.Success).data
+
+    checkTeacherEventScope(
+      schoolId = schoolId,
+      actorRole = actorRole,
+      actorProfileId = actorProfileId,
+      action = ModuleAction.UPDATE,
+      academicYearId = existing.academicYearId,
+      sectionId = existing.sectionId?.takeIf { it.isNotBlank() },
+    )?.let { return@runSafeDbWrite it }
+    checkTeacherEventScope(
+      schoolId = schoolId,
+      actorRole = actorRole,
+      actorProfileId = actorProfileId,
+      action = ModuleAction.UPDATE,
+      academicYearId = input.academicYearId,
+      sectionId = input.sectionId?.takeIf { it.isNotBlank() },
+    )?.let { return@runSafeDbWrite it }
 
     val now = nowEpochMsProvider()
     val cleanStartTime = if (input.isAllDay) null else input.startTimeHm?.trim()?.takeIf { it.isNotEmpty() }
@@ -257,7 +319,7 @@ class CalendarRepository(
     )
     calendarDao.updateEvent(updated)
     audit(schoolId, actorProfileId, actorRole, "UPDATE_EVENT", true, "تم تعديل الحدث «${updated.title}» (${updated.startDateIso}).")
-    return LocalRepositoryResult.Success(Unit)
+    LocalRepositoryResult.Success(Unit)
   }
 
   suspend fun setEventArchived(
@@ -276,14 +338,16 @@ class CalendarRepository(
       audit(schoolId, actorProfileId, actorRole, "ARCHIVE_EVENT", false, denied.reasonAr)
       return LocalRepositoryResult.Denied(denied)
     }
-    val existing = calendarDao.getEventById(schoolId, eventId)
-      ?: return LocalRepositoryResult.NotFound("الحدث المطلوب غير موجود.")
+    return runSafeDbWrite(operation = "setEventArchived") {
+      val existing = calendarDao.getEventById(schoolId, eventId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الحدث المطلوب غير موجود.")
 
-    val status = if (archived) CalendarEventStatus.ARCHIVED else CalendarEventStatus.ACTIVE
-    calendarDao.updateEventStatus(schoolId, eventId, status.name, nowEpochMsProvider())
-    val verb = if (archived) "أرشفة" else "استعادة"
-    audit(schoolId, actorProfileId, actorRole, "ARCHIVE_EVENT", true, "تمت $verb الحدث «${existing.title}».")
-    return LocalRepositoryResult.Success(Unit)
+      val status = if (archived) CalendarEventStatus.ARCHIVED else CalendarEventStatus.ACTIVE
+      calendarDao.updateEventStatus(schoolId, eventId, status.name, nowEpochMsProvider())
+      val verb = if (archived) "أرشفة" else "استعادة"
+      audit(schoolId, actorProfileId, actorRole, "ARCHIVE_EVENT", true, "تمت $verb الحدث «${existing.title}».")
+      LocalRepositoryResult.Success(Unit)
+    }
   }
 
   suspend fun deleteEvent(
@@ -301,11 +365,24 @@ class CalendarRepository(
       audit(schoolId, actorProfileId, actorRole, "DELETE_EVENT", false, denied.reasonAr)
       return LocalRepositoryResult.Denied(denied)
     }
-    val existing = calendarDao.getEventById(schoolId, eventId)
-      ?: return LocalRepositoryResult.NotFound("الحدث المطلوب غير موجود.")
-    calendarDao.deleteEvent(schoolId, eventId)
-    audit(schoolId, actorProfileId, actorRole, "DELETE_EVENT", true, "تم حذف الحدث «${existing.title}» نهائياً.")
-    return LocalRepositoryResult.Success(Unit)
+    return runSafeDbWrite(operation = "deleteEvent") {
+      val existing = calendarDao.getEventById(schoolId, eventId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الحدث المطلوب غير موجود.")
+      val deletedRows = calendarDao.deleteEvent(schoolId, eventId)
+      if (deletedRows == 0) {
+        return@runSafeDbWrite LocalRepositoryResult.NotFound("الحدث المطلوب غير موجود.")
+      }
+      val rule = com.iraqischool.platform.local.model.RecurrenceRule.entries
+        .firstOrNull { it.name == existing.recurrenceRule }
+        ?: com.iraqischool.platform.local.model.RecurrenceRule.NONE
+      val recurrenceNote = if (rule != com.iraqischool.platform.local.model.RecurrenceRule.NONE) {
+        " (يشمل السلسلة المتكررة: ${rule.labelAr})"
+      } else {
+        ""
+      }
+      audit(schoolId, actorProfileId, actorRole, "DELETE_EVENT", true, "تم حذف الحدث «${existing.title}» نهائياً$recurrenceNote.")
+      LocalRepositoryResult.Success(Unit)
+    }
   }
 
   suspend fun dismissEventReminder(
@@ -313,12 +390,75 @@ class CalendarRepository(
     actorRole: SchoolRole,
     actorProfileId: String,
     eventId: String,
-  ): LocalRepositoryResult<Unit> {
+  ): LocalRepositoryResult<Unit> = runSafeDbWrite(operation = "dismissEventReminder") {
     val existing = calendarDao.getEventById(schoolId, eventId)
-      ?: return LocalRepositoryResult.NotFound("الحدث المطلوب غير موجود.")
+      ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الحدث المطلوب غير موجود.")
+    val creatorRole = runCatching { SchoolRole.valueOf(existing.createdByRole) }.getOrDefault(SchoolRole.PRINCIPAL)
+    if (!CalendarTasksPermissionRules.canDismissEventReminder(
+        actorRole = actorRole,
+        createdByRole = creatorRole,
+        createdByProfileId = existing.createdByProfileId,
+        actorProfileId = actorProfileId,
+      )
+    ) {
+      val denied = CalendarTasksPermissionRules.denied(
+        role = actorRole,
+        action = ModuleAction.UPDATE,
+        reasonAr = "لا تملك صلاحية إغلاق تذكير هذا الحدث المدرسي.",
+      )
+      audit(schoolId, actorProfileId, actorRole, "DISMISS_EVENT_REMINDER", false, "${denied.reasonAr} (${existing.title})")
+      return@runSafeDbWrite LocalRepositoryResult.Denied(denied)
+    }
+    checkTeacherEventScope(
+      schoolId = schoolId,
+      actorRole = actorRole,
+      actorProfileId = actorProfileId,
+      action = ModuleAction.UPDATE,
+      academicYearId = existing.academicYearId,
+      sectionId = existing.sectionId?.takeIf { it.isNotBlank() },
+    )?.let { return@runSafeDbWrite it }
     calendarDao.updateReminderDismissed(schoolId, eventId, true, nowEpochMsProvider())
     audit(schoolId, actorProfileId, actorRole, "DISMISS_EVENT_REMINDER", true, "تم إغلاق التذكير المحلي للحدث «${existing.title}».")
-    return LocalRepositoryResult.Success(Unit)
+    LocalRepositoryResult.Success(Unit)
+  }
+
+  private suspend fun checkTeacherEventScope(
+    schoolId: String,
+    actorRole: SchoolRole,
+    actorProfileId: String,
+    action: ModuleAction,
+    academicYearId: String,
+    sectionId: String?,
+  ): LocalRepositoryResult.Denied? {
+    if (actorRole != SchoolRole.TEACHER) return null
+    val scope = TeacherScopeResolver.resolveOrFailClosed(
+      resolver = teacherScopeResolver,
+      schoolId = schoolId,
+      actorRole = actorRole,
+      actorProfileId = actorProfileId,
+      requestedAcademicYearId = academicYearId,
+    )
+    val denied = when (scope) {
+      is TeacherScope.EmptyBlockedScope ->
+        TeacherScopeResolver.toDenied(SchoolModule.CALENDAR_TASKS, action, scope)
+      is TeacherScope.Scoped -> when {
+        !scope.canWrite -> TeacherScopeResolver.toReadOnlyDenied(SchoolModule.CALENDAR_TASKS, action)
+        sectionId != null && sectionId !in scope.assignedSectionIds ->
+          TeacherScopeResolver.toOutOfScopeDenied(
+            SchoolModule.CALENDAR_TASKS,
+            action,
+            "الحدث مرتبط بشعبة خارج نطاق إسنادات المعلم للعام الدراسي الحالي.",
+          )
+        else -> null
+      }
+      is TeacherScope.FullSchoolScope,
+      is TeacherScope.RoleWithoutTeacherScope -> null
+    }
+    if (denied != null) {
+      audit(schoolId, actorProfileId, actorRole, "TEACHER_SCOPE_DENIED_${action.name}", false, denied.reasonAr)
+      return LocalRepositoryResult.Denied(denied)
+    }
+    return null
   }
 
   private suspend fun validateEventInput(
@@ -394,18 +534,20 @@ class CalendarRepository(
     allowed: Boolean,
     summaryAr: String,
   ) {
-    schoolDao.insertAuditLog(
-      LocalAuditLogEntity(
-        id = "audit_${UUID.randomUUID().toString().take(12)}",
-        schoolId = schoolId,
-        actorProfileId = actorProfileId,
-        actorRole = actorRole.name,
-        module = SchoolModule.CALENDAR_TASKS.name,
-        action = action,
-        allowed = allowed,
-        summaryAr = summaryAr,
-        createdAtEpochMs = nowEpochMsProvider(),
-      ),
-    )
+    safeAuditWrite(operation = "calendarAudit:$action") {
+      schoolDao.insertAuditLog(
+        LocalAuditLogEntity(
+          id = "audit_${UUID.randomUUID().toString().take(12)}",
+          schoolId = schoolId,
+          actorProfileId = actorProfileId,
+          actorRole = actorRole.name,
+          module = SchoolModule.CALENDAR_TASKS.name,
+          action = action,
+          allowed = allowed,
+          summaryAr = summaryAr,
+          createdAtEpochMs = nowEpochMsProvider(),
+        ),
+      )
+    }
   }
 }

@@ -7,17 +7,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
+import com.iraqischool.platform.local.ui.UnifiedArabicDateField
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +29,10 @@ import com.iraqischool.platform.local.model.SectionModel
 import com.iraqischool.platform.local.model.SubjectModel
 import com.iraqischool.platform.local.model.TeacherEmploymentStatus
 import com.iraqischool.platform.local.model.TeacherModel
+import com.iraqischool.platform.local.ui.SafeAlertDialogFrame
+import com.iraqischool.platform.local.ui.SafeDialogCancelButton
+import com.iraqischool.platform.local.ui.SafeDialogErrorBanner
+import com.iraqischool.platform.local.ui.SafeDialogSaveButton
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -46,43 +48,59 @@ fun TeacherFormDialog(
     hireDateIso: String,
     status: TeacherEmploymentStatus,
   ) -> Unit,
+  isSaving: Boolean = false,
+  externalErrorAr: String? = null,
 ) {
-  var code by remember { mutableStateOf(existing?.employeeCode ?: "") }
-  var name by remember { mutableStateOf(existing?.fullName ?: "") }
-  var spec by remember { mutableStateOf(existing?.specialization ?: "") }
-  var phone by remember { mutableStateOf(existing?.phone ?: "") }
-  var email by remember { mutableStateOf(existing?.email ?: "") }
-  var hireDate by remember { mutableStateOf(existing?.hireDateIso ?: "2025-09-21") }
-  var status by remember { mutableStateOf(existing?.employmentStatus ?: TeacherEmploymentStatus.ACTIVE) }
+  val recordKey = existing?.id ?: "new"
+  var code by remember(recordKey) { mutableStateOf(existing?.employeeCode ?: "") }
+  var name by remember(recordKey) { mutableStateOf(existing?.fullName ?: "") }
+  var spec by remember(recordKey) { mutableStateOf(existing?.specialization ?: "") }
+  var phone by remember(recordKey) { mutableStateOf(existing?.phone ?: "") }
+  var email by remember(recordKey) { mutableStateOf(existing?.email ?: "") }
+  var hireDate by remember(recordKey) { mutableStateOf(existing?.hireDateIso ?: "2025-09-21") }
+  var status by remember(recordKey) { mutableStateOf(existing?.employmentStatus ?: TeacherEmploymentStatus.ACTIVE) }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
+  SafeAlertDialogFrame(
+    onDismissRequest = { if (!isSaving) onDismiss() },
     title = { Text(if (existing == null) "إضافة معلم جديد" else "تعديل بيانات المعلم") },
     text = {
       Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("الرمز الوظيفي") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("teacher_code_input"))
-        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("الاسم الكامل") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("teacher_name_input"))
-        OutlinedTextField(value = spec, onValueChange = { spec = it }, label = { Text("الاختصاص") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("teacher_spec_input"))
-        OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("رقم الهاتف") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("البريد الإلكتروني (اختياري)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = hireDate, onValueChange = { hireDate = it }, label = { Text("تاريخ التعيين (ISO)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        SafeDialogErrorBanner(externalErrorAr)
+        OutlinedTextField(value = code, onValueChange = { code = it }, enabled = !isSaving, label = { Text("الرمز الوظيفي") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("teacher_code_input"))
+        OutlinedTextField(value = name, onValueChange = { name = it }, enabled = !isSaving, label = { Text("الاسم الكامل") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("teacher_name_input"))
+        OutlinedTextField(value = spec, onValueChange = { spec = it }, enabled = !isSaving, label = { Text("الاختصاص") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("teacher_spec_input"))
+        OutlinedTextField(value = phone, onValueChange = { phone = it }, enabled = !isSaving, label = { Text("رقم الهاتف") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = email, onValueChange = { email = it }, enabled = !isSaving, label = { Text("البريد الإلكتروني (اختياري)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        UnifiedArabicDateField(
+          value = hireDate,
+          onValueChange = { hireDate = it },
+          enabled = !isSaving,
+          label = "تاريخ التعيين",
+          fieldTestTag = "teacher_hire_date_input",
+        )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           TeacherEmploymentStatus.entries.forEach { st ->
-            FilterChip(selected = status == st, onClick = { status = st }, label = { Text(st.labelAr) })
+            FilterChip(selected = status == st, enabled = !isSaving, onClick = { status = st }, label = { Text(st.labelAr) })
           }
         }
       }
     },
     confirmButton = {
-      Button(
-        onClick = { onSave(code, name, spec, phone, email, hireDate, status) },
+      SafeDialogSaveButton(
+        label = "حفظ",
+        isSaving = isSaving,
+        onClick = {
+          if (!isSaving) {
+            onSave(code, name, spec, phone, email, hireDate, status)
+          }
+        },
         modifier = Modifier.testTag("teacher_save_button"),
-      ) { Text("حفظ") }
+      )
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } },
+    dismissButton = { SafeDialogCancelButton(isSaving = isSaving, onDismiss = onDismiss) },
   )
 }
 
@@ -95,90 +113,121 @@ fun AssignTeacherDialog(
   subjects: List<SubjectModel>,
   onDismiss: () -> Unit,
   onAssign: (yearId: String, sectionId: String, subjectId: String, weeklyPeriods: Int) -> Unit,
+  isSaving: Boolean = false,
+  externalErrorAr: String? = null,
 ) {
   val activeYears = remember(years) { years.filter { !it.isArchived } }
-  var selectedYearId by remember {
+  var selectedYearId by remember(teacher.id) {
     mutableStateOf(activeYears.firstOrNull { it.isCurrent }?.id ?: activeYears.firstOrNull()?.id.orEmpty())
   }
   val yearSections = remember(sections, selectedYearId) {
     sections.filter { it.academicYearId == selectedYearId }
   }
-  var selectedSectionId by remember(yearSections) {
+  var selectedSectionId by remember(teacher.id, yearSections) {
     mutableStateOf(yearSections.firstOrNull()?.id.orEmpty())
   }
-  var selectedSubjectId by remember { mutableStateOf(subjects.firstOrNull()?.id.orEmpty()) }
-  var periodsText by remember { mutableStateOf("4") }
+  var selectedSubjectId by remember(teacher.id) { mutableStateOf(subjects.firstOrNull()?.id.orEmpty()) }
+  var periodsText by remember(teacher.id) { mutableStateOf("4") }
+  var localErrorAr by remember(teacher.id) { mutableStateOf<String?>(null) }
 
-  var yearExpanded by remember { mutableStateOf(false) }
-  var sectionExpanded by remember { mutableStateOf(false) }
-  var subjectExpanded by remember { mutableStateOf(false) }
+  var yearExpanded by remember(teacher.id) { mutableStateOf(false) }
+  var sectionExpanded by remember(teacher.id) { mutableStateOf(false) }
+  var subjectExpanded by remember(teacher.id) { mutableStateOf(false) }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
+  SafeAlertDialogFrame(
+    onDismissRequest = { if (!isSaving) onDismiss() },
     title = { Text("إسناد مادة وشعبة: ${teacher.fullName}") },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ExposedDropdownMenuBox(expanded = yearExpanded, onExpandedChange = { yearExpanded = !yearExpanded }) {
+      Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        SafeDialogErrorBanner(localErrorAr ?: externalErrorAr)
+        ExposedDropdownMenuBox(
+          expanded = yearExpanded && !isSaving,
+          onExpandedChange = { if (!isSaving) yearExpanded = !yearExpanded },
+        ) {
           OutlinedTextField(
             value = activeYears.firstOrNull { it.id == selectedYearId }?.label ?: "اختر العام",
             onValueChange = {},
             readOnly = true,
+            enabled = !isSaving,
             label = { Text("العام الدراسي") },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = yearExpanded) },
             modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
           )
-          ExposedDropdownMenu(expanded = yearExpanded, onDismissRequest = { yearExpanded = false }) {
+          ExposedDropdownMenu(expanded = yearExpanded && !isSaving, onDismissRequest = { yearExpanded = false }) {
             activeYears.forEach { y ->
-              DropdownMenuItem(text = { Text(y.label) }, onClick = { selectedYearId = y.id; yearExpanded = false })
+              DropdownMenuItem(text = { Text(y.label) }, onClick = { selectedYearId = y.id; yearExpanded = false; localErrorAr = null })
             }
           }
         }
-        ExposedDropdownMenuBox(expanded = sectionExpanded, onExpandedChange = { sectionExpanded = !sectionExpanded }) {
+        ExposedDropdownMenuBox(
+          expanded = sectionExpanded && !isSaving,
+          onExpandedChange = { if (!isSaving) sectionExpanded = !sectionExpanded },
+        ) {
           OutlinedTextField(
             value = yearSections.firstOrNull { it.id == selectedSectionId }?.displayLabel ?: "لا توجد شعب",
             onValueChange = {},
             readOnly = true,
+            enabled = !isSaving,
             label = { Text("الشعبة") },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = sectionExpanded) },
             modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
           )
-          ExposedDropdownMenu(expanded = sectionExpanded, onDismissRequest = { sectionExpanded = false }) {
+          ExposedDropdownMenu(expanded = sectionExpanded && !isSaving, onDismissRequest = { sectionExpanded = false }) {
             yearSections.forEach { s ->
-              DropdownMenuItem(text = { Text(s.displayLabel) }, onClick = { selectedSectionId = s.id; sectionExpanded = false })
+              DropdownMenuItem(text = { Text(s.displayLabel) }, onClick = { selectedSectionId = s.id; sectionExpanded = false; localErrorAr = null })
             }
           }
         }
-        ExposedDropdownMenuBox(expanded = subjectExpanded, onExpandedChange = { subjectExpanded = !subjectExpanded }) {
+        ExposedDropdownMenuBox(
+          expanded = subjectExpanded && !isSaving,
+          onExpandedChange = { if (!isSaving) subjectExpanded = !subjectExpanded },
+        ) {
           OutlinedTextField(
             value = subjects.firstOrNull { it.id == selectedSubjectId }?.nameAr ?: "اختر المادة",
             onValueChange = {},
             readOnly = true,
+            enabled = !isSaving,
             label = { Text("المادة الدراسية") },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = subjectExpanded) },
             modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
           )
-          ExposedDropdownMenu(expanded = subjectExpanded, onDismissRequest = { subjectExpanded = false }) {
+          ExposedDropdownMenu(expanded = subjectExpanded && !isSaving, onDismissRequest = { subjectExpanded = false }) {
             subjects.forEach { subj ->
-              DropdownMenuItem(text = { Text(subj.nameAr) }, onClick = { selectedSubjectId = subj.id; subjectExpanded = false })
+              DropdownMenuItem(text = { Text(subj.nameAr) }, onClick = { selectedSubjectId = subj.id; subjectExpanded = false; localErrorAr = null })
             }
           }
         }
         OutlinedTextField(
           value = periodsText,
-          onValueChange = { periodsText = it.filter(Char::isDigit) },
+          onValueChange = { periodsText = it.filter(Char::isDigit); localErrorAr = null },
+          enabled = !isSaving,
           label = { Text("الحصص الأسبوعية") },
           singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().testTag("assign_periods_input"),
         )
       }
     },
     confirmButton = {
-      Button(
+      SafeDialogSaveButton(
+        label = "إسناد",
+        isSaving = isSaving,
         enabled = selectedYearId.isNotBlank() && selectedSectionId.isNotBlank() && selectedSubjectId.isNotBlank(),
-        onClick = { onAssign(selectedYearId, selectedSectionId, selectedSubjectId, periodsText.toIntOrNull() ?: 4) },
+        onClick = {
+          if (isSaving) return@SafeDialogSaveButton
+          val parsedPeriods = periodsText.trim().toIntOrNull()
+          if (parsedPeriods == null || parsedPeriods !in 1..40) {
+            localErrorAr = "عدد الحصص الأسبوعية يجب أن يكون بين 1 و 40."
+            return@SafeDialogSaveButton
+          }
+          localErrorAr = null
+          onAssign(selectedYearId, selectedSectionId, selectedSubjectId, parsedPeriods)
+        },
         modifier = Modifier.testTag("assign_save_button"),
-      ) { Text("إسناد") }
+      )
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } },
+    dismissButton = { SafeDialogCancelButton(isSaving = isSaving, onDismiss = onDismiss) },
   )
 }

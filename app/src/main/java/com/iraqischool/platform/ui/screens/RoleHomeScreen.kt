@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -30,8 +31,8 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import com.iraqischool.platform.local.ui.SafeAlertDialogFrame
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -190,7 +191,7 @@ fun RoleHomeScreen(
   }
 
   if (showSignOutDialog) {
-    AlertDialog(
+    SafeAlertDialogFrame(
       onDismissRequest = { showSignOutDialog = false },
       title = { Text("تأكيد تسجيل الخروج الآمن") },
       text = {
@@ -207,13 +208,18 @@ fun RoleHomeScreen(
           colors = ButtonDefaults.textButtonColors(
             contentColor = MaterialTheme.colorScheme.error,
           ),
-          modifier = Modifier.testTag("confirm_sign_out_button"),
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("confirm_sign_out_button"),
         ) {
           Text("خروج آمن")
         }
       },
       dismissButton = {
-        TextButton(onClick = { showSignOutDialog = false }) {
+        TextButton(
+          onClick = { showSignOutDialog = false },
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) {
           Text("إلغاء")
         }
       },

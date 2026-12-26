@@ -16,6 +16,8 @@ import com.iraqischool.platform.local.model.SectionModel
 import com.iraqischool.platform.local.model.StudentModel
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.LocalAppContainer
+import com.iraqischool.platform.local.ui.launchSafeMutation
+import com.iraqischool.platform.local.ui.launchSafeObservation
 import com.iraqischool.platform.ui.FeedbackTone
 import com.iraqischool.platform.ui.UserFeedbackBanner
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,7 +28,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class AttendanceUiState(
   val isLoading: Boolean = true,
@@ -41,6 +43,7 @@ data class AttendanceUiState(
   val sectionFilterId: String? = null,
   val dateFilterIso: String = "",
   val statusFilter: AttendanceStatus? = null,
+  val isSaving: Boolean = false,
   val banner: UserFeedbackBanner? = null,
 ) {
   val filteredRecords: List<AttendanceRecordModel>
@@ -70,18 +73,24 @@ class AttendanceViewModel(
 
   private val _uiState = MutableStateFlow(AttendanceUiState())
   val uiState: StateFlow<AttendanceUiState> = _uiState.asStateFlow()
+  private val mutationGuard = AtomicBoolean(false)
 
   init {
-    viewModelScope.launch {
+    launchSafeObservation(
+      operation = "attendance_observe",
+      onError = { err ->
+        _uiState.update { it.copy(isLoading = false, banner = UserFeedbackBanner(err.userMessageAr, err.tone)) }
+      },
+    ) {
       sessionManager.sessionFlow.flatMapLatest { session ->
         val schoolId = session.activeSchoolId
         if (schoolId.isNullOrBlank()) {
           flowOf(null)
         } else {
           combine(
-            attendanceRepo.observeAttendanceRecords(schoolId, session.activeRole),
-            schoolAdminRepo.observeSchoolAdminSnapshot(schoolId, session.activeRole),
-            studentRepo.observeStudents(schoolId, session.activeRole),
+            attendanceRepo.observeAttendanceRecords(schoolId, session.activeRole, session.activeProfileId),
+            schoolAdminRepo.observeSchoolAdminSnapshot(schoolId, session.activeRole, session.activeProfileId),
+            studentRepo.observeStudents(schoolId, session.activeRole, session.activeProfileId),
           ) { attRes, schoolRes, stdRes ->
             Payload(session, attRes, schoolRes, stdRes)
           }
@@ -140,69 +149,71 @@ class AttendanceViewModel(
     dateIso: String,
     status: AttendanceStatus,
     note: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("attendance_record", "تم تسجيل حالة الحضور بنجاح.", onSuccess, onFailure) { state ->
+    attendanceRepo.recordAttendance(
+      schoolId = state.schoolId,
+      actorRole = state.activeRole,
+      actorProfileId = state.activeProfileId,
+      sectionId = sectionId,
+      studentId = studentId,
+      attendanceDateIso = dateIso,
+      status = status,
+      note = note,
+    )
+  }
+
+  fun updateRecord(
+    recordId: String,
+    newStatus: AttendanceStatus,
+    note: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("attendance_update", "تم تحديث سجل الحضور بنجاح.", onSuccess, onFailure) { state ->
+    attendanceRepo.updateAttendanceRecord(
+      schoolId = state.schoolId,
+      actorRole = state.activeRole,
+      actorProfileId = state.activeProfileId,
+      recordId = recordId,
+      newStatus = newStatus,
+      note = note,
+    )
+  }
+
+  fun deleteRecord(
+    recordId: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("attendance_delete", "تم حذف سجل الحضور.", onSuccess, onFailure) { state ->
+    attendanceRepo.deleteAttendanceRecord(
+      schoolId = state.schoolId,
+      actorRole = state.activeRole,
+      actorProfileId = state.activeProfileId,
+      recordId = recordId,
+    )
+  }
+
+  private fun <T> runMutation(
+    operation: String,
+    successMessage: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+    block: suspend (AttendanceUiState) -> LocalRepositoryResult<T>,
   ) {
     val state = _uiState.value
     if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      handleResult(
-        attendanceRepo.recordAttendance(
-          schoolId = state.schoolId,
-          actorRole = state.activeRole,
-          actorProfileId = state.activeProfileId,
-          sectionId = sectionId,
-          studentId = studentId,
-          attendanceDateIso = dateIso,
-          status = status,
-          note = note,
-        ),
-        "تم تسجيل حالة الحضور بنجاح.",
-      )
+    launchSafeMutation(
+      operation = operation,
+      inFlightGuard = mutationGuard,
+      successMessage = successMessage,
+      onSavingChanged = { saving -> _uiState.update { it.copy(isSaving = saving) } },
+      onBanner = { banner -> _uiState.update { it.copy(banner = banner) } },
+      onSuccess = { onSuccess() },
+      onFailure = onFailure,
+    ) {
+      block(state)
     }
-  }
-
-  fun updateRecord(recordId: String, newStatus: AttendanceStatus, note: String) {
-    val state = _uiState.value
-    if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      handleResult(
-        attendanceRepo.updateAttendanceRecord(
-          schoolId = state.schoolId,
-          actorRole = state.activeRole,
-          actorProfileId = state.activeProfileId,
-          recordId = recordId,
-          newStatus = newStatus,
-          note = note,
-        ),
-        "تم تحديث سجل الحضور بنجاح.",
-      )
-    }
-  }
-
-  fun deleteRecord(recordId: String) {
-    val state = _uiState.value
-    if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      handleResult(
-        attendanceRepo.deleteAttendanceRecord(
-          schoolId = state.schoolId,
-          actorRole = state.activeRole,
-          actorProfileId = state.activeProfileId,
-          recordId = recordId,
-        ),
-        "تم حذف سجل الحضور.",
-      )
-    }
-  }
-
-  private fun <T> handleResult(result: LocalRepositoryResult<T>, successMessage: String) {
-    val banner = when (result) {
-      is LocalRepositoryResult.Success -> UserFeedbackBanner(successMessage, FeedbackTone.SUCCESS)
-      is LocalRepositoryResult.Denied -> UserFeedbackBanner(result.decision.reasonAr, FeedbackTone.ERROR)
-      is LocalRepositoryResult.ValidationError -> UserFeedbackBanner(result.messageAr, FeedbackTone.WARNING)
-      is LocalRepositoryResult.NotFound -> UserFeedbackBanner(result.messageAr, FeedbackTone.WARNING)
-      is LocalRepositoryResult.Failure -> UserFeedbackBanner(result.messageAr, FeedbackTone.ERROR)
-    }
-    _uiState.update { it.copy(banner = banner) }
   }
 
   private data class Payload(

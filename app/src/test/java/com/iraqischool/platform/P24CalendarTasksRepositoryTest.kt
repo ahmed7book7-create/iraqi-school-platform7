@@ -20,6 +20,8 @@ import com.iraqischool.platform.local.data.seed.IraqiDemoSchoolSeeder
 import com.iraqischool.platform.local.data.seed.P22AcademicDemoSeeder
 import com.iraqischool.platform.local.data.seed.P23AcademicRecordsDemoSeeder
 import com.iraqischool.platform.local.data.seed.P24CalendarTasksDemoSeeder
+import com.iraqischool.platform.local.data.seed.P32TeacherLinksDemoSeeder
+import com.iraqischool.platform.local.security.TeacherScopeResolver
 import com.iraqischool.platform.local.model.CalendarDateUtils
 import com.iraqischool.platform.local.model.CalendarEventStatus
 import com.iraqischool.platform.local.model.CalendarEventType
@@ -102,18 +104,24 @@ class P24CalendarTasksRepositoryTest {
     P23AcademicRecordsDemoSeeder(db.p23SeedDao(), { fixedNowEpochMs }).ensureSeeded(seed.schoolId)
     val p24Seeder = P24CalendarTasksDemoSeeder(db.p24SeedDao(), { fixedNowEpochMs })
     p24Seeder.ensureSeeded(seed.schoolId)
+    P32TeacherLinksDemoSeeder(db, { fixedNowEpochMs }).ensureSeeded(seed.schoolId)
     val profiles = db.localSchoolDao().observeStaffProfiles(seed.schoolId).first()
       .associate { SchoolRole.valueOf(it.roleName) to it.id }
+      .toMutableMap()
+      .apply { this[SchoolRole.TEACHER] = P32TeacherLinksDemoSeeder.TEACHER_1_PROFILE_ID }
+    val scopeResolver = TeacherScopeResolver(db.localSchoolDao(), db.teacherDao())
     val calRepo = CalendarRepository(
       schoolDao = db.localSchoolDao(),
       structureDao = db.schoolStructureDao(),
       calendarDao = db.calendarEventDao(),
       gradesDao = db.gradesExamsDao(),
+      teacherScopeResolver = scopeResolver,
       nowEpochMsProvider = { fixedNowEpochMs },
     )
     val taskRepo = SchoolTaskRepository(
       schoolDao = db.localSchoolDao(),
       taskDao = db.schoolTaskDao(),
+      teacherScopeResolver = scopeResolver,
       nowEpochMsProvider = { fixedNowEpochMs },
     )
     val gradesRepo = GradesExamsRepository(
@@ -121,6 +129,7 @@ class P24CalendarTasksRepositoryTest {
       structureDao = db.schoolStructureDao(),
       studentDao = db.studentDao(),
       gradesDao = db.gradesExamsDao(),
+      teacherScopeResolver = scopeResolver,
       nowEpochMsProvider = { fixedNowEpochMs },
     )
     return TestStack(db, seed.schoolId, IraqiDemoSchoolSeeder.DEMO_YEAR_ID, calRepo, taskRepo, gradesRepo, p24Seeder, profiles)
@@ -289,12 +298,12 @@ class P24CalendarTasksRepositoryTest {
     val techId = s.profileByRole.getValue(SchoolRole.TECH_ADMIN)
 
     // Linked exams visible ONLY to PRINCIPAL, VICE_PRINCIPAL, TEACHER
-    assertTrue(s.calendarRepo.observeLinkedExams(s.schoolId, SchoolRole.PRINCIPAL).first().isNotEmpty())
-    assertTrue(s.calendarRepo.observeLinkedExams(s.schoolId, SchoolRole.VICE_PRINCIPAL).first().isNotEmpty())
-    assertTrue(s.calendarRepo.observeLinkedExams(s.schoolId, SchoolRole.TEACHER).first().isNotEmpty())
-    assertTrue(s.calendarRepo.observeLinkedExams(s.schoolId, SchoolRole.ADMIN_STAFF).first().isEmpty())
-    assertTrue(s.calendarRepo.observeLinkedExams(s.schoolId, SchoolRole.ACCOUNTANT).first().isEmpty())
-    assertTrue(s.calendarRepo.observeLinkedExams(s.schoolId, SchoolRole.TECH_ADMIN).first().isEmpty())
+    assertTrue(s.calendarRepo.observeLinkedExams(s.schoolId, SchoolRole.PRINCIPAL, pId).first().isNotEmpty())
+    assertTrue(s.calendarRepo.observeLinkedExams(s.schoolId, SchoolRole.VICE_PRINCIPAL, vpId).first().isNotEmpty())
+    assertTrue(s.calendarRepo.observeLinkedExams(s.schoolId, SchoolRole.TEACHER, tId).first().isNotEmpty())
+    assertTrue(s.calendarRepo.observeLinkedExams(s.schoolId, SchoolRole.ADMIN_STAFF, aId).first().isEmpty())
+    assertTrue(s.calendarRepo.observeLinkedExams(s.schoolId, SchoolRole.ACCOUNTANT, accId).first().isEmpty())
+    assertTrue(s.calendarRepo.observeLinkedExams(s.schoolId, SchoolRole.TECH_ADMIN, techId).first().isEmpty())
 
     // ACCOUNTANT cannot create events or tasks, CAN advance status of own assigned task
     assertTrue(
@@ -356,8 +365,8 @@ class P24CalendarTasksRepositoryTest {
     assertTrue(s.taskRepo.deleteTask(s.schoolId, SchoolRole.TECH_ADMIN, techId, "task_demo_tech_backup") is LocalRepositoryResult.Denied)
 
     // TECH_ADMIN only sees own tasks, NOT accountant/principal tasks
-    val techTasks = (s.taskRepo.observeTasks(s.schoolId, SchoolRole.TECH_ADMIN).first() as LocalRepositoryResult.Success).data
-    assertTrue(techTasks.all { it.assigneeRole == SchoolRole.TECH_ADMIN || it.createdByRole == SchoolRole.TECH_ADMIN })
+    val techTasks = (s.taskRepo.observeTasks(s.schoolId, SchoolRole.TECH_ADMIN, techId).first() as LocalRepositoryResult.Success).data
+    assertTrue(techTasks.all { it.assigneeProfileId == techId || it.createdByProfileId == techId })
   }
 
   @Test

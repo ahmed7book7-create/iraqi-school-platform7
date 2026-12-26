@@ -134,7 +134,7 @@ class P24CalendarTasksScreensUiTest {
     composeRule.onNodeWithTag("task_card_task_demo_overdue_audit").assertIsDisplayed()
 
     composeRule.onNodeWithTag("calendar_tab_reminders").performClick()
-    composeRule.onNodeWithText("التذكيرات تعمل محلياً بالكامل داخل التطبيق دون Firebase أو إنترنت أو إشعارات خلفية (لم يُضف WorkManager لعدم وجود اعتماد خارجي مطلوب لهذا النطاق).").assertIsDisplayed()
+    composeRule.onNodeWithText("التذكيرات تعمل محلياً بالكامل داخل التطبيق دون حاجة للاتصال بالإنترنت أو خدمات خارجية.").assertIsDisplayed()
   }
 
   @Test

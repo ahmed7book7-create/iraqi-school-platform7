@@ -23,13 +23,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -52,14 +52,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.iraqischool.platform.local.model.ModuleAction
 import com.iraqischool.platform.local.model.SchoolModule
+import com.iraqischool.platform.local.model.TeacherAssignmentModel
 import com.iraqischool.platform.local.model.TeacherEmploymentStatus
 import com.iraqischool.platform.local.model.TeacherModel
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
 import com.iraqischool.platform.local.session.LocalSessionManager
+import com.iraqischool.platform.local.ui.ConfirmDeleteDialog
+import com.iraqischool.platform.local.ui.DeleteWarningTone
 import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
+import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
+import com.iraqischool.platform.ui.components.GamifiedEmptyState
 import com.iraqischool.platform.ui.components.PlatformTopBar
 import com.iraqischool.platform.ui.components.RoleBadgePill
+import com.iraqischool.platform.ui.components.StandardLoadingState
+import com.iraqischool.platform.ui.theme.IraqiThemeTokens
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -72,21 +79,40 @@ fun TeacherManagementScreen(
   var showCreate by remember { mutableStateOf(false) }
   var editing by remember { mutableStateOf<TeacherModel?>(null) }
   var assigningTo by remember { mutableStateOf<TeacherModel?>(null) }
+  var dialogErrorAr by remember { mutableStateOf<String?>(null) }
+  var pendingDeleteTeacher by remember { mutableStateOf<TeacherModel?>(null) }
+  var pendingRemoveAssignment by remember { mutableStateOf<Pair<TeacherModel, TeacherAssignmentModel>?>(null) }
+  var deleteErrorAr by remember { mutableStateOf<String?>(null) }
 
   val canCreate = LocalPermissionPolicy.isAllowed(state.activeRole, SchoolModule.TEACHER_MANAGEMENT, ModuleAction.CREATE)
   val canUpdate = LocalPermissionPolicy.isAllowed(state.activeRole, SchoolModule.TEACHER_MANAGEMENT, ModuleAction.UPDATE)
   val canArchive = LocalPermissionPolicy.isAllowed(state.activeRole, SchoolModule.TEACHER_MANAGEMENT, ModuleAction.ARCHIVE)
   val canDelete = LocalPermissionPolicy.isAllowed(state.activeRole, SchoolModule.TEACHER_MANAGEMENT, ModuleAction.DELETE)
+  val domain = IraqiThemeTokens.domainColors.academicSchool
 
   if (showCreate || editing != null) {
+    val target = editing
     TeacherFormDialog(
-      existing = editing,
-      onDismiss = { showCreate = false; editing = null },
+      existing = target,
+      isSaving = state.isSaving,
+      externalErrorAr = dialogErrorAr,
+      onDismiss = {
+        if (!state.isSaving) {
+          showCreate = false
+          editing = null
+          dialogErrorAr = null
+        }
+      },
       onSave = { code, name, spec, phone, email, hire, status ->
-        val target = editing
-        showCreate = false; editing = null
-        if (target == null) viewModel.createTeacher(code, name, spec, phone, email, hire, status)
-        else viewModel.updateTeacher(target.id, code, name, spec, phone, email, hire, status)
+        dialogErrorAr = null
+        val onOk = {
+          showCreate = false
+          editing = null
+          dialogErrorAr = null
+        }
+        val onErr: (String) -> Unit = { err -> dialogErrorAr = err }
+        if (target == null) viewModel.createTeacher(code, name, spec, phone, email, hire, status, onSuccess = onOk, onFailure = onErr)
+        else viewModel.updateTeacher(target.id, code, name, spec, phone, email, hire, status, onSuccess = onOk, onFailure = onErr)
       },
     )
   }
@@ -97,10 +123,92 @@ fun TeacherManagementScreen(
       years = state.academicYears,
       sections = state.sections,
       subjects = state.subjects,
-      onDismiss = { assigningTo = null },
+      isSaving = state.isSaving,
+      externalErrorAr = dialogErrorAr,
+      onDismiss = {
+        if (!state.isSaving) {
+          assigningTo = null
+          dialogErrorAr = null
+        }
+      },
       onAssign = { yId, secId, subjId, periods ->
-        assigningTo = null
-        viewModel.assignTeacher(yId, teacher.id, secId, subjId, periods)
+        dialogErrorAr = null
+        viewModel.assignTeacher(
+          yId,
+          teacher.id,
+          secId,
+          subjId,
+          periods,
+          onSuccess = {
+            assigningTo = null
+            dialogErrorAr = null
+          },
+          onFailure = { err -> dialogErrorAr = err },
+        )
+      },
+    )
+  }
+
+  pendingDeleteTeacher?.let { teacher ->
+    ConfirmDeleteDialog(
+      title = "تأكيد حذف سجل المعلم",
+      recordTypeLabel = "سجل معلم",
+      recordName = "${teacher.fullName} (${teacher.employeeCode})",
+      warningMessage = "سيُحذف سجل المعلم نهائياً ولا يمكن التراجع. في حال وجود إسنادات تدريس مرتبطة به، سيُرفض الحذف ويُنصح بإلغاء الإسنادات أو أرشفة السجل.",
+      isDeleting = state.isSaving,
+      errorMessage = deleteErrorAr,
+      warningTone = DeleteWarningTone.HIGH_IMPACT,
+      dialogTestTag = "teacher_delete_dialog",
+      confirmButtonTestTag = "teacher_confirm_delete_button",
+      cancelButtonTestTag = "teacher_cancel_delete_button",
+      errorTestTag = "teacher_delete_error",
+      onDismiss = {
+        pendingDeleteTeacher = null
+        deleteErrorAr = null
+      },
+      onConfirm = {
+        deleteErrorAr = null
+        viewModel.deleteTeacher(
+          teacherId = teacher.id,
+          onSuccess = {
+            pendingDeleteTeacher = null
+            deleteErrorAr = null
+          },
+          onFailure = { err -> deleteErrorAr = err },
+        )
+      },
+    )
+  }
+
+  pendingRemoveAssignment?.let { (teacher, asg) ->
+    ConfirmDeleteDialog(
+      title = "تأكيد إلغاء إسناد التدريس",
+      recordTypeLabel = "إسناد تدريس",
+      recordName = "المعلم: ${teacher.fullName} • المادة: ${asg.subjectNameAr} • الشعبة: ${asg.sectionDisplayLabel}",
+      warningMessage = "سيُلغى إسناد «${asg.subjectNameAr}» للشعبة «${asg.sectionDisplayLabel}» من المعلم ${teacher.fullName} نهائياً (${asg.weeklyPeriods} حصص أسبوعية).",
+      isDeleting = state.isSaving,
+      errorMessage = deleteErrorAr,
+      warningTone = DeleteWarningTone.STANDARD,
+      confirmLabel = "إلغاء الإسناد",
+      deletingLabel = "جارٍ الإلغاء...",
+      dialogTestTag = "assignment_remove_dialog",
+      confirmButtonTestTag = "assignment_confirm_remove_button",
+      cancelButtonTestTag = "assignment_cancel_remove_button",
+      errorTestTag = "assignment_remove_error",
+      onDismiss = {
+        pendingRemoveAssignment = null
+        deleteErrorAr = null
+      },
+      onConfirm = {
+        deleteErrorAr = null
+        viewModel.removeAssignment(
+          assignmentId = asg.id,
+          onSuccess = {
+            pendingRemoveAssignment = null
+            deleteErrorAr = null
+          },
+          onFailure = { err -> deleteErrorAr = err },
+        )
       },
     )
   }
@@ -112,7 +220,7 @@ fun TeacherManagementScreen(
     floatingActionButton = {
       if (canCreate && state.deniedMessageAr == null) {
         FloatingActionButton(
-          onClick = { showCreate = true },
+          onClick = { dialogErrorAr = null; showCreate = true },
           modifier = Modifier.testTag("add_teacher_fab"),
         ) {
           Icon(Icons.Outlined.Add, contentDescription = "إضافة معلم")
@@ -130,7 +238,7 @@ fun TeacherManagementScreen(
         item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
 
         if (state.isLoading) {
-          item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+          item { StandardLoadingState(message = "جارٍ تحميل سجلات المعلمين…") }
         } else if (state.deniedMessageAr != null) {
           item {
             Surface(
@@ -179,13 +287,46 @@ fun TeacherManagementScreen(
             }
           }
           val list = state.filteredTeachers
+          val hasFilters = state.searchQuery.isNotBlank() ||
+            state.statusFilter != null ||
+            state.showArchived
+          item {
+            DomainSectionHeader(
+              title = "سجلات المعلمين",
+              domainPalette = domain,
+              icon = Icons.Outlined.Badge,
+              trailingCountLabel = "${list.size} معلم",
+            )
+          }
           if (list.isEmpty()) {
             item {
-              Text(
-                text = "لا توجد سجلات معلمين مطابقة للبحث أو التصفية.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 24.dp),
+              GamifiedEmptyState(
+                title = "لا توجد سجلات معلمين مطابقة",
+                description = if (hasFilters) {
+                  "جرّب تعديل البحث أو عوامل التصفية لعرض جميع المعلمين."
+                } else {
+                  "ابدأ بإضافة الكادر التدريسي وإسناد الشعب والمواد."
+                },
+                icon = Icons.Outlined.Badge,
+                domainPalette = domain,
+                actionLabel = when {
+                  hasFilters -> "مسح التصفية"
+                  canCreate -> "إضافة معلم جديد"
+                  else -> null
+                },
+                onActionClick = when {
+                  hasFilters -> {
+                    {
+                      viewModel.updateSearch("")
+                      viewModel.selectStatusFilter(null)
+                      if (state.showArchived) viewModel.toggleShowArchived()
+                    }
+                  }
+                  canCreate -> {
+                    { dialogErrorAr = null; showCreate = true }
+                  }
+                  else -> null
+                },
               )
             }
           } else {
@@ -195,11 +336,18 @@ fun TeacherManagementScreen(
                 canUpdate = canUpdate,
                 canArchive = canArchive,
                 canDelete = canDelete,
-                onEdit = { editing = t },
-                onAssign = { assigningTo = t },
-                onRemoveAssignment = viewModel::removeAssignment,
+                isBusy = state.isSaving,
+                onEdit = { dialogErrorAr = null; editing = t },
+                onAssign = { dialogErrorAr = null; assigningTo = t },
+                onRemoveAssignment = { asg ->
+                  deleteErrorAr = null
+                  pendingRemoveAssignment = t to asg
+                },
                 onToggleArchive = { viewModel.setTeacherArchived(t.id, !t.isArchived) },
-                onDelete = { viewModel.deleteTeacher(t.id) },
+                onDelete = {
+                  deleteErrorAr = null
+                  pendingDeleteTeacher = t
+                },
               )
             }
           }
@@ -216,9 +364,10 @@ private fun TeacherCard(
   canUpdate: Boolean,
   canArchive: Boolean,
   canDelete: Boolean,
+  isBusy: Boolean,
   onEdit: () -> Unit,
   onAssign: () -> Unit,
-  onRemoveAssignment: (String) -> Unit,
+  onRemoveAssignment: (TeacherAssignmentModel) -> Unit,
   onToggleArchive: () -> Unit,
   onDelete: () -> Unit,
 ) {
@@ -253,9 +402,17 @@ private fun TeacherCard(
                   style = MaterialTheme.typography.labelSmall,
                   modifier = Modifier.weight(1f),
                 )
-                if (canUpdate) {
-                  IconButton(onClick = { onRemoveAssignment(asg.id) }) {
-                    Icon(Icons.Outlined.Close, contentDescription = "إلغاء الإسناد", modifier = Modifier.size(16.dp))
+                if (canDelete) {
+                  IconButton(
+                    onClick = { onRemoveAssignment(asg) },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("remove_assignment_${asg.id}"),
+                  ) {
+                    Icon(
+                      Icons.Outlined.Close,
+                      contentDescription = "إلغاء إسناد ${asg.subjectNameAr} — ${asg.sectionDisplayLabel} للمعلم ${teacher.fullName}",
+                      modifier = Modifier.size(18.dp),
+                    )
                   }
                 }
               }
@@ -267,27 +424,38 @@ private fun TeacherCard(
       if (canUpdate || canArchive || canDelete) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           if (canUpdate && !teacher.isArchived) {
-            TextButton(onClick = onAssign) {
+            TextButton(onClick = onAssign, enabled = !isBusy) {
               Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp))
               Text("  إسناد شعبة")
             }
           }
           Spacer(Modifier.weight(1f))
           if (canUpdate) {
-            IconButton(onClick = onEdit) { Icon(Icons.Outlined.Edit, contentDescription = "تعديل", modifier = Modifier.size(20.dp)) }
+            IconButton(onClick = onEdit, enabled = !isBusy) {
+              Icon(Icons.Outlined.Edit, contentDescription = "تعديل ${teacher.fullName}", modifier = Modifier.size(20.dp))
+            }
           }
           if (canArchive) {
-            IconButton(onClick = onToggleArchive) {
+            IconButton(onClick = onToggleArchive, enabled = !isBusy) {
               Icon(
                 if (teacher.isArchived) Icons.Outlined.RestoreFromTrash else Icons.Outlined.Archive,
-                contentDescription = if (teacher.isArchived) "استعادة" else "أرشفة",
+                contentDescription = if (teacher.isArchived) "استعادة ${teacher.fullName}" else "أرشفة ${teacher.fullName}",
                 modifier = Modifier.size(20.dp),
               )
             }
           }
           if (canDelete) {
-            IconButton(onClick = onDelete) {
-              Icon(Icons.Outlined.DeleteOutline, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+            IconButton(
+              onClick = onDelete,
+              enabled = !isBusy,
+              modifier = Modifier.testTag("delete_teacher_${teacher.employeeCode}"),
+            ) {
+              Icon(
+                Icons.Outlined.DeleteOutline,
+                contentDescription = "حذف المعلم ${teacher.fullName}",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(20.dp),
+              )
             }
           }
         }

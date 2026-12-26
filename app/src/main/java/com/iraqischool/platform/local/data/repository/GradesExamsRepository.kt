@@ -1,6 +1,5 @@
 package com.iraqischool.platform.local.data.repository
 
-import android.database.sqlite.SQLiteConstraintException
 import com.iraqischool.platform.core.model.SchoolRole
 import com.iraqischool.platform.local.data.db.GradesExamsDao
 import com.iraqischool.platform.local.data.db.LocalAuditLogEntity
@@ -19,6 +18,8 @@ import com.iraqischool.platform.local.model.ModuleAction
 import com.iraqischool.platform.local.model.SchoolModule
 import com.iraqischool.platform.local.model.StudentGradeModel
 import com.iraqischool.platform.local.model.StudentGradeSummary
+import com.iraqischool.platform.local.security.TeacherScope
+import com.iraqischool.platform.local.security.TeacherScopeResolver
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
@@ -39,16 +40,20 @@ class GradesExamsRepository(
   private val authGuard: LocalAuthorizationGuard = DefaultLocalAuthorizationGuard,
   private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
   private val idGenerator: () -> String = { UUID.randomUUID().toString() },
+  private val teacherScopeResolver: TeacherScopeResolver? = null,
 ) : GradesExamsRepositoryContract {
 
   fun observeExams(
     schoolId: String,
     actorRole: SchoolRole,
+    actorProfileId: String? = null,
   ): Flow<LocalRepositoryResult<List<ExamModel>>> {
     val decision = authGuard.check(actorRole, SchoolModule.GRADES_EXAMS, ModuleAction.VIEW)
     if (decision is LocalAccessDecision.Denied) {
       return flowOf(LocalRepositoryResult.Denied(decision))
     }
+
+    val scopeFlow = TeacherScopeResolver.observeOrFailClosed(teacherScopeResolver, schoolId, actorRole, actorProfileId)
 
     val lookupsFlow = combine(
       schoolDao.observeAcademicYears(schoolId),
@@ -60,10 +65,21 @@ class GradesExamsRepository(
     }
 
     return combine(
+      scopeFlow,
       gradesDao.observeExams(schoolId),
       gradesDao.observeAllGrades(schoolId),
       lookupsFlow,
-    ) { exams, allGrades, lookups ->
+    ) { scope, exams, allGrades, lookups ->
+      if (scope is TeacherScope.EmptyBlockedScope) {
+        return@combine LocalRepositoryResult.Denied(
+          TeacherScopeResolver.toDenied(SchoolModule.GRADES_EXAMS, ModuleAction.VIEW, scope),
+        )
+      }
+      val visibleExams = if (scope is TeacherScope.Scoped) {
+        exams.filter { scope.allowsPair(it.sectionId, it.subjectId, it.academicYearId) }
+      } else {
+        exams
+      }
       val yearMap = lookups.years.associateBy { it.id }
       val gradeMap = lookups.grades.associateBy { it.id }
       val sectionMap = lookups.sections.associateBy { it.id }
@@ -71,7 +87,7 @@ class GradesExamsRepository(
       val gradesByExam = allGrades.groupBy { it.examId }
 
       LocalRepositoryResult.Success(
-        exams.map { e ->
+        visibleExams.map { e ->
           val eGrades = gradesByExam[e.id].orEmpty()
           val summary = GradeCalculator.computeExamSummary(eGrades.map { it.score }, e.maxScore, e.passingScore)
           val gName = gradeMap[e.gradeLevelId]?.nameAr ?: "غير محدد"
@@ -112,19 +128,37 @@ class GradesExamsRepository(
     schoolId: String,
     actorRole: SchoolRole,
     examId: String,
+    actorProfileId: String? = null,
   ): Flow<LocalRepositoryResult<List<StudentGradeModel>>> {
     val decision = authGuard.check(actorRole, SchoolModule.GRADES_EXAMS, ModuleAction.VIEW)
     if (decision is LocalAccessDecision.Denied) {
       return flowOf(LocalRepositoryResult.Denied(decision))
     }
 
+    val scopeFlow = TeacherScopeResolver.observeOrFailClosed(teacherScopeResolver, schoolId, actorRole, actorProfileId)
+
     return combine(
+      scopeFlow,
       gradesDao.observeExams(schoolId),
       gradesDao.observeGradesForExam(schoolId, examId),
       studentDao.observeStudents(schoolId),
-    ) { exams, grades, students ->
+    ) { scope, exams, grades, students ->
+      if (scope is TeacherScope.EmptyBlockedScope) {
+        return@combine LocalRepositoryResult.Denied(
+          TeacherScopeResolver.toDenied(SchoolModule.GRADES_EXAMS, ModuleAction.VIEW, scope),
+        )
+      }
       val exam = exams.firstOrNull { it.id == examId }
         ?: return@combine LocalRepositoryResult.NotFound("الامتحان غير موجود.")
+      if (scope is TeacherScope.Scoped && !scope.allowsPair(exam.sectionId, exam.subjectId, exam.academicYearId)) {
+        return@combine LocalRepositoryResult.Denied(
+          TeacherScopeResolver.toOutOfScopeDenied(
+            SchoolModule.GRADES_EXAMS,
+            ModuleAction.VIEW,
+            "الامتحان خارج نطاق الشعب والمواد المسندة للمعلم.",
+          ),
+        )
+      }
       val studentMap = students.associateBy { it.id }
 
       LocalRepositoryResult.Success(
@@ -156,20 +190,39 @@ class GradesExamsRepository(
   fun observeStudentGradeSummaries(
     schoolId: String,
     actorRole: SchoolRole,
+    actorProfileId: String? = null,
   ): Flow<LocalRepositoryResult<List<StudentGradeSummary>>> {
     val decision = authGuard.check(actorRole, SchoolModule.GRADES_EXAMS, ModuleAction.VIEW)
     if (decision is LocalAccessDecision.Denied) {
       return flowOf(LocalRepositoryResult.Denied(decision))
     }
 
+    val scopeFlow = TeacherScopeResolver.observeOrFailClosed(teacherScopeResolver, schoolId, actorRole, actorProfileId)
+
     return combine(
+      scopeFlow,
       gradesDao.observeExams(schoolId),
       gradesDao.observeAllGrades(schoolId),
       studentDao.observeStudents(schoolId),
-    ) { exams, grades, students ->
-      val examMap = exams.associateBy { it.id }
+    ) { scope, exams, grades, students ->
+      if (scope is TeacherScope.EmptyBlockedScope) {
+        return@combine LocalRepositoryResult.Denied(
+          TeacherScopeResolver.toDenied(SchoolModule.GRADES_EXAMS, ModuleAction.VIEW, scope),
+        )
+      }
+      val visibleExams = if (scope is TeacherScope.Scoped) {
+        exams.filter { scope.allowsPair(it.sectionId, it.subjectId, it.academicYearId) }
+      } else {
+        exams
+      }
+      val visibleStudents = if (scope is TeacherScope.Scoped) {
+        students.filter { scope.allowsSection(it.sectionId, it.academicYearId) }
+      } else {
+        students
+      }
+      val examMap = visibleExams.associateBy { it.id }
       val gradesByStudent = grades.groupBy { it.studentId }
-      val summaries = students.mapNotNull { st ->
+      val summaries = visibleStudents.mapNotNull { st ->
         val sGrades = gradesByStudent[st.id].orEmpty().mapNotNull { g ->
           val exam = examMap[g.examId] ?: return@mapNotNull null
           val pct = GradeCalculator.percentage(g.score, exam.maxScore)
@@ -226,23 +279,38 @@ class GradesExamsRepository(
       return LocalRepositoryResult.ValidationError("درجة النجاح يجب أن تكون بين 0 والدرجة القصوى.")
     }
 
-    val section = structureDao.getSectionById(schoolId, sectionId)
-      ?: return LocalRepositoryResult.ValidationError("الشعبة المحددة غير موجودة أو تتبع مدرسة أخرى.")
-    if (section.isArchived) return LocalRepositoryResult.ValidationError("لا يمكن إنشاء امتحان لشعبة مؤرشفة.")
-    if (expectedAcademicYearId != null && section.academicYearId != expectedAcademicYearId) {
-      return LocalRepositoryResult.ValidationError("العام الدراسي للامتحان غير متوافق مع عام الشعبة.")
-    }
-    if (expectedGradeLevelId != null && section.gradeLevelId != expectedGradeLevelId) {
-      return LocalRepositoryResult.ValidationError("الصف الدراسي للامتحان غير متوافق مع صف الشعبة.")
-    }
+    return runSafeDbWrite(
+      operation = "createExam",
+      onConstraint = {
+        LocalRepositoryResult.ValidationError("يوجد امتحان بنفس العنوان والتاريخ والمادة والشعبة.")
+      },
+    ) {
+      val section = structureDao.getSectionById(schoolId, sectionId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("الشعبة المحددة غير موجودة أو تتبع مدرسة أخرى.")
+      if (section.isArchived) return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن إنشاء امتحان لشعبة مؤرشفة.")
+      if (expectedAcademicYearId != null && section.academicYearId != expectedAcademicYearId) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("العام الدراسي للامتحان غير متوافق مع عام الشعبة.")
+      }
+      if (expectedGradeLevelId != null && section.gradeLevelId != expectedGradeLevelId) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("الصف الدراسي للامتحان غير متوافق مع صف الشعبة.")
+      }
 
-    val subject = structureDao.getSubjectById(schoolId, subjectId)
-      ?: return LocalRepositoryResult.ValidationError("المادة المحددة غير موجودة أو تتبع مدرسة أخرى.")
-    if (subject.isArchived) return LocalRepositoryResult.ValidationError("لا يمكن إنشاء امتحان لمادة مؤرشفة.")
+      val subject = structureDao.getSubjectById(schoolId, subjectId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("المادة المحددة غير موجودة أو تتبع مدرسة أخرى.")
+      if (subject.isArchived) return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن إنشاء امتحان لمادة مؤرشفة.")
 
-    val id = "exam_${idGenerator()}"
-    val now = nowEpochMsProvider()
-    return try {
+      checkTeacherPairWriteScope(
+        schoolId = schoolId,
+        actorRole = actorRole,
+        actorProfileId = actorProfileId,
+        action = ModuleAction.CREATE,
+        sectionId = section.id,
+        subjectId = subject.id,
+        academicYearId = section.academicYearId,
+      )?.let { return@runSafeDbWrite it }
+
+      val id = "exam_${idGenerator()}"
+      val now = nowEpochMsProvider()
       gradesDao.insertExam(
         LocalExamEntity(
           id = id,
@@ -265,8 +333,6 @@ class GradesExamsRepository(
       )
       audit(schoolId, actorProfileId, actorRole, "CREATE_EXAM", true, "إنشاء امتحان «$cleanTitle» (${subject.nameAr}) بدرجة قصوى $maxScore.")
       LocalRepositoryResult.Success(id)
-    } catch (_: SQLiteConstraintException) {
-      LocalRepositoryResult.ValidationError("يوجد امتحان بنفس العنوان والتاريخ والمادة والشعبة.")
     }
   }
 
@@ -279,65 +345,76 @@ class GradesExamsRepository(
     score: Double,
     note: String = "",
   ): LocalRepositoryResult<String> {
-    val exam = gradesDao.getExamById(schoolId, examId)
-      ?: run {
-        denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.CREATE)?.let { return it }
-        return LocalRepositoryResult.NotFound("الامتحان غير موجود.")
+    return runSafeDbWrite(operation = "recordOrUpdateStudentGrade") {
+      val exam = gradesDao.getExamById(schoolId, examId)
+        ?: run {
+          denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.CREATE)?.let { return@runSafeDbWrite it }
+          return@runSafeDbWrite LocalRepositoryResult.NotFound("الامتحان غير موجود.")
+        }
+      val existing = gradesDao.getGradeByExamAndStudent(schoolId, examId, studentId)
+      val action = if (existing == null) ModuleAction.CREATE else ModuleAction.UPDATE
+      denyIfNotAllowed(schoolId, actorRole, actorProfileId, action)?.let { return@runSafeDbWrite it }
+      checkTeacherPairWriteScope(
+        schoolId = schoolId,
+        actorRole = actorRole,
+        actorProfileId = actorProfileId,
+        action = action,
+        sectionId = exam.sectionId,
+        subjectId = exam.subjectId,
+        academicYearId = exam.academicYearId,
+      )?.let { return@runSafeDbWrite it }
+
+      if (exam.workflowStatus == GradeWorkflowStatus.APPROVED_LOCKED.name || existing?.isLocked == true) {
+        audit(schoolId, actorProfileId, actorRole, "MODIFY_LOCKED_GRADE_BLOCKED", false, "رفض تعديل درجة في امتحان معتمد ومقفل (${exam.title}).")
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("الامتحان معتمد ومقفل ولا يمكن تعديل درجاته دون إعادة فتح رسمية من المدير أو المعاون.")
       }
-    val existing = gradesDao.getGradeByExamAndStudent(schoolId, examId, studentId)
-    val action = if (existing == null) ModuleAction.CREATE else ModuleAction.UPDATE
-    denyIfNotAllowed(schoolId, actorRole, actorProfileId, action)?.let { return it }
+      if (!score.isFinite() || score < 0.0) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("الدرجة يجب أن تكون رقماً صالحاً غير سالب.")
+      }
+      if (score > exam.maxScore) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن إدخال درجة ($score) تتجاوز الدرجة القصوى للامتحان (${exam.maxScore}).")
+      }
 
-    if (exam.workflowStatus == GradeWorkflowStatus.APPROVED_LOCKED.name || existing?.isLocked == true) {
-      audit(schoolId, actorProfileId, actorRole, "MODIFY_LOCKED_GRADE_BLOCKED", false, "رفض تعديل درجة في امتحان معتمد ومقفل (${exam.title}).")
-      return LocalRepositoryResult.ValidationError("الامتحان معتمد ومقفل ولا يمكن تعديل درجاته دون إعادة فتح رسمية من المدير أو المعاون.")
-    }
-    if (!score.isFinite() || score < 0.0) {
-      return LocalRepositoryResult.ValidationError("الدرجة يجب أن تكون رقماً صالحاً غير سالب.")
-    }
-    if (score > exam.maxScore) {
-      return LocalRepositoryResult.ValidationError("لا يمكن إدخال درجة ($score) تتجاوز الدرجة القصوى للامتحان (${exam.maxScore}).")
-    }
+      val student = studentDao.getStudentById(schoolId, studentId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("الطالب غير موجود أو يتبع مدرسة أخرى.")
+      if (student.isArchived) return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن إدخال درجة لطالب مؤرشف.")
+      if (student.sectionId != exam.sectionId) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("الطالب لا ينتمي إلى الشعبة المرتبطة بهذا الامتحان.")
+      }
 
-    val student = studentDao.getStudentById(schoolId, studentId)
-      ?: return LocalRepositoryResult.ValidationError("الطالب غير موجود أو يتبع مدرسة أخرى.")
-    if (student.isArchived) return LocalRepositoryResult.ValidationError("لا يمكن إدخال درجة لطالب مؤرشف.")
-    if (student.sectionId != exam.sectionId) {
-      return LocalRepositoryResult.ValidationError("الطالب لا ينتمي إلى الشعبة المرتبطة بهذا الامتحان.")
-    }
-
-    val now = nowEpochMsProvider()
-    return if (existing == null) {
-      val id = "grd_${idGenerator()}"
-      gradesDao.insertGrade(
-        LocalStudentGradeEntity(
-          id = id,
-          schoolId = schoolId,
-          examId = exam.id,
-          studentId = student.id,
-          score = score,
-          note = note.trim(),
-          isLocked = false,
-          recordedByProfileId = actorProfileId,
-          recordedByRole = actorRole.name,
-          createdAtEpochMs = now,
-          updatedAtEpochMs = now,
+      val now = nowEpochMsProvider()
+      if (existing == null) {
+        val id = "grd_${idGenerator()}"
+        gradesDao.insertGrade(
+          LocalStudentGradeEntity(
+            id = id,
+            schoolId = schoolId,
+            examId = exam.id,
+            studentId = student.id,
+            score = score,
+            note = note.trim(),
+            isLocked = false,
+            recordedByProfileId = actorProfileId,
+            recordedByRole = actorRole.name,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+          )
         )
-      )
-      audit(schoolId, actorProfileId, actorRole, "RECORD_GRADE", true, "رصد درجة $score/${exam.maxScore} للطالب ${student.fullName} في «${exam.title}».")
-      LocalRepositoryResult.Success(id)
-    } else {
-      gradesDao.updateGrade(
-        existing.copy(
-          score = score,
-          note = note.trim(),
-          recordedByProfileId = actorProfileId,
-          recordedByRole = actorRole.name,
-          updatedAtEpochMs = now,
+        audit(schoolId, actorProfileId, actorRole, "RECORD_GRADE", true, "رصد درجة $score/${exam.maxScore} للطالب ${student.fullName} في «${exam.title}».")
+        LocalRepositoryResult.Success(id)
+      } else {
+        gradesDao.updateGrade(
+          existing.copy(
+            score = score,
+            note = note.trim(),
+            recordedByProfileId = actorProfileId,
+            recordedByRole = actorRole.name,
+            updatedAtEpochMs = now,
+          )
         )
-      )
-      audit(schoolId, actorProfileId, actorRole, "UPDATE_GRADE", true, "تعديل درجة الطالب ${student.fullName} إلى $score/${exam.maxScore} في «${exam.title}».")
-      LocalRepositoryResult.Success(existing.id)
+        audit(schoolId, actorProfileId, actorRole, "UPDATE_GRADE", true, "تعديل درجة الطالب ${student.fullName} إلى $score/${exam.maxScore} في «${exam.title}».")
+        LocalRepositoryResult.Success(existing.id)
+      }
     }
   }
 
@@ -348,25 +425,36 @@ class GradesExamsRepository(
     examId: String,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.UPDATE)?.let { return it }
-    val exam = gradesDao.getExamById(schoolId, examId)
-      ?: return LocalRepositoryResult.NotFound("الامتحان غير موجود.")
-    if (exam.workflowStatus != GradeWorkflowStatus.DRAFT.name) {
-      return LocalRepositoryResult.ValidationError("يمكن إرسال المسودات فقط إلى المراجعة.")
+    return runSafeDbWrite(operation = "submitExamForReview") {
+      val exam = gradesDao.getExamById(schoolId, examId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الامتحان غير موجود.")
+      checkTeacherPairWriteScope(
+        schoolId = schoolId,
+        actorRole = actorRole,
+        actorProfileId = actorProfileId,
+        action = ModuleAction.UPDATE,
+        sectionId = exam.sectionId,
+        subjectId = exam.subjectId,
+        academicYearId = exam.academicYearId,
+      )?.let { return@runSafeDbWrite it }
+      if (exam.workflowStatus != GradeWorkflowStatus.DRAFT.name) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("يمكن إرسال المسودات فقط إلى المراجعة.")
+      }
+      if (gradesDao.countGradesForExam(schoolId, examId) == 0) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("يرجى إدخال درجة واحدة على الأقل قبل الإرسال للمراجعة.")
+      }
+      gradesDao.updateExamApprovalState(
+        schoolId = schoolId,
+        examId = examId,
+        status = GradeWorkflowStatus.UNDER_REVIEW.name,
+        approvedByProfileId = null,
+        approvedByRole = null,
+        approvedAtEpochMs = null,
+        updatedAt = nowEpochMsProvider(),
+      )
+      audit(schoolId, actorProfileId, actorRole, "SUBMIT_EXAM_REVIEW", true, "إرسال امتحان «${exam.title}» إلى المراجعة.")
+      LocalRepositoryResult.Success(Unit)
     }
-    if (gradesDao.countGradesForExam(schoolId, examId) == 0) {
-      return LocalRepositoryResult.ValidationError("يرجى إدخال درجة واحدة على الأقل قبل الإرسال للمراجعة.")
-    }
-    gradesDao.updateExamApprovalState(
-      schoolId = schoolId,
-      examId = examId,
-      status = GradeWorkflowStatus.UNDER_REVIEW.name,
-      approvedByProfileId = null,
-      approvedByRole = null,
-      approvedAtEpochMs = null,
-      updatedAt = nowEpochMsProvider(),
-    )
-    audit(schoolId, actorProfileId, actorRole, "SUBMIT_EXAM_REVIEW", true, "إرسال امتحان «${exam.title}» إلى المراجعة.")
-    return LocalRepositoryResult.Success(Unit)
   }
 
   suspend fun returnExamToDraft(
@@ -377,22 +465,24 @@ class GradesExamsRepository(
     reasonAr: String,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.APPROVE_LOCK)?.let { return it }
-    val exam = gradesDao.getExamById(schoolId, examId)
-      ?: return LocalRepositoryResult.NotFound("الامتحان غير موجود.")
-    if (exam.workflowStatus != GradeWorkflowStatus.UNDER_REVIEW.name) {
-      return LocalRepositoryResult.ValidationError("يمكن إرجاع الامتحانات قيد المراجعة فقط إلى مسودة.")
+    return runSafeDbWrite(operation = "returnExamToDraft") {
+      val exam = gradesDao.getExamById(schoolId, examId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الامتحان غير موجود.")
+      if (exam.workflowStatus != GradeWorkflowStatus.UNDER_REVIEW.name) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("يمكن إرجاع الامتحانات قيد المراجعة فقط إلى مسودة.")
+      }
+      gradesDao.updateExamApprovalState(
+        schoolId = schoolId,
+        examId = examId,
+        status = GradeWorkflowStatus.DRAFT.name,
+        approvedByProfileId = null,
+        approvedByRole = null,
+        approvedAtEpochMs = null,
+        updatedAt = nowEpochMsProvider(),
+      )
+      audit(schoolId, actorProfileId, actorRole, "RETURN_EXAM_DRAFT", true, "إرجاع «${exam.title}» إلى مسودة. السبب: ${reasonAr.trim().ifBlank { "دون ملاحظة" }}.")
+      LocalRepositoryResult.Success(Unit)
     }
-    gradesDao.updateExamApprovalState(
-      schoolId = schoolId,
-      examId = examId,
-      status = GradeWorkflowStatus.DRAFT.name,
-      approvedByProfileId = null,
-      approvedByRole = null,
-      approvedAtEpochMs = null,
-      updatedAt = nowEpochMsProvider(),
-    )
-    audit(schoolId, actorProfileId, actorRole, "RETURN_EXAM_DRAFT", true, "إرجاع «${exam.title}» إلى مسودة. السبب: ${reasonAr.trim().ifBlank { "دون ملاحظة" }}.")
-    return LocalRepositoryResult.Success(Unit)
   }
 
   suspend fun approveAndLockExam(
@@ -402,27 +492,29 @@ class GradesExamsRepository(
     examId: String,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.APPROVE_LOCK)?.let { return it }
-    val exam = gradesDao.getExamById(schoolId, examId)
-      ?: return LocalRepositoryResult.NotFound("الامتحان غير موجود.")
-    if (exam.workflowStatus == GradeWorkflowStatus.APPROVED_LOCKED.name) {
-      return LocalRepositoryResult.ValidationError("الامتحان معتمد ومقفل مسبقاً.")
+    return runSafeDbWrite(operation = "approveAndLockExam") {
+      val exam = gradesDao.getExamById(schoolId, examId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الامتحان غير موجود.")
+      if (exam.workflowStatus == GradeWorkflowStatus.APPROVED_LOCKED.name) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("الامتحان معتمد ومقفل مسبقاً.")
+      }
+      if (exam.workflowStatus != GradeWorkflowStatus.UNDER_REVIEW.name) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("يجب إرسال الامتحان للمراجعة أولاً قبل الاعتماد النهائي والقفل.")
+      }
+      if (gradesDao.countGradesForExam(schoolId, examId) == 0) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن اعتماد امتحان دون درجات مسجلة.")
+      }
+      gradesDao.approveAndLockExamAtomically(
+        schoolId = schoolId,
+        examId = examId,
+        approvedStatus = GradeWorkflowStatus.APPROVED_LOCKED.name,
+        approvedByProfileId = actorProfileId,
+        approvedByRole = actorRole.name,
+        nowEpochMs = nowEpochMsProvider(),
+      )
+      audit(schoolId, actorProfileId, actorRole, "APPROVE_LOCK_EXAM", true, "اعتماد وقفل درجات امتحان «${exam.title}» نهائياً.")
+      LocalRepositoryResult.Success(Unit)
     }
-    if (exam.workflowStatus != GradeWorkflowStatus.UNDER_REVIEW.name) {
-      return LocalRepositoryResult.ValidationError("يجب إرسال الامتحان للمراجعة أولاً قبل الاعتماد النهائي والقفل.")
-    }
-    if (gradesDao.countGradesForExam(schoolId, examId) == 0) {
-      return LocalRepositoryResult.ValidationError("لا يمكن اعتماد امتحان دون درجات مسجلة.")
-    }
-    gradesDao.approveAndLockExamAtomically(
-      schoolId = schoolId,
-      examId = examId,
-      approvedStatus = GradeWorkflowStatus.APPROVED_LOCKED.name,
-      approvedByProfileId = actorProfileId,
-      approvedByRole = actorRole.name,
-      nowEpochMs = nowEpochMsProvider(),
-    )
-    audit(schoolId, actorProfileId, actorRole, "APPROVE_LOCK_EXAM", true, "اعتماد وقفل درجات امتحان «${exam.title}» نهائياً.")
-    return LocalRepositoryResult.Success(Unit)
   }
 
   suspend fun reopenLockedExam(
@@ -437,19 +529,21 @@ class GradesExamsRepository(
     if (cleanReason.length < 5) {
       return LocalRepositoryResult.ValidationError("يجب توثيق سبب إعادة فتح الدرجات المقفلة (5 أحرف على الأقل).")
     }
-    val exam = gradesDao.getExamById(schoolId, examId)
-      ?: return LocalRepositoryResult.NotFound("الامتحان غير موجود.")
-    if (exam.workflowStatus != GradeWorkflowStatus.APPROVED_LOCKED.name) {
-      return LocalRepositoryResult.ValidationError("الامتحان ليس في حالة مقفلة.")
+    return runSafeDbWrite(operation = "reopenLockedExam") {
+      val exam = gradesDao.getExamById(schoolId, examId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الامتحان غير موجود.")
+      if (exam.workflowStatus != GradeWorkflowStatus.APPROVED_LOCKED.name) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("الامتحان ليس في حالة مقفلة.")
+      }
+      gradesDao.reopenLockedExamAtomically(
+        schoolId = schoolId,
+        examId = examId,
+        targetStatus = GradeWorkflowStatus.UNDER_REVIEW.name,
+        nowEpochMs = nowEpochMsProvider(),
+      )
+      audit(schoolId, actorProfileId, actorRole, "REOPEN_LOCKED_EXAM", true, "إعادة فتح امتحان «${exam.title}» للمراجعة. السبب الموثق: $cleanReason")
+      LocalRepositoryResult.Success(Unit)
     }
-    gradesDao.reopenLockedExamAtomically(
-      schoolId = schoolId,
-      examId = examId,
-      targetStatus = GradeWorkflowStatus.UNDER_REVIEW.name,
-      nowEpochMs = nowEpochMsProvider(),
-    )
-    audit(schoolId, actorProfileId, actorRole, "REOPEN_LOCKED_EXAM", true, "إعادة فتح امتحان «${exam.title}» للمراجعة. السبب الموثق: $cleanReason")
-    return LocalRepositoryResult.Success(Unit)
   }
 
   suspend fun deleteExam(
@@ -459,18 +553,26 @@ class GradesExamsRepository(
     examId: String,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.DELETE)?.let { return it }
-    val exam = gradesDao.getExamById(schoolId, examId)
-      ?: return LocalRepositoryResult.NotFound("الامتحان غير موجود.")
-    if (exam.workflowStatus == GradeWorkflowStatus.APPROVED_LOCKED.name) {
-      return LocalRepositoryResult.ValidationError("لا يمكن حذف امتحان معتمد ومقفل.")
+    return runSafeDbWrite(
+      operation = "deleteExam",
+      constraintMessageAr = "لا يمكن حذف الامتحان لوجود درجات مرتبطة به.",
+    ) {
+      val exam = gradesDao.getExamById(schoolId, examId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الامتحان غير موجود.")
+      if (exam.workflowStatus == GradeWorkflowStatus.APPROVED_LOCKED.name) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن حذف امتحان معتمد ومقفل.")
+      }
+      val gradeCount = gradesDao.countGradesForExam(schoolId, examId)
+      if (gradeCount > 0) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن حذف الامتحان لوجود $gradeCount درجة مرتبطة به.")
+      }
+      val deletedRows = gradesDao.deleteExam(schoolId, examId)
+      if (deletedRows == 0) {
+        return@runSafeDbWrite LocalRepositoryResult.NotFound("الامتحان غير موجود.")
+      }
+      audit(schoolId, actorProfileId, actorRole, "DELETE_EXAM", true, "حذف امتحان «${exam.title}» (${exam.id}).")
+      LocalRepositoryResult.Success(Unit)
     }
-    val gradeCount = gradesDao.countGradesForExam(schoolId, examId)
-    if (gradeCount > 0) {
-      return LocalRepositoryResult.ValidationError("لا يمكن حذف الامتحان لوجود $gradeCount درجة مرتبطة به.")
-    }
-    gradesDao.deleteExam(schoolId, examId)
-    audit(schoolId, actorProfileId, actorRole, "DELETE_EXAM", true, "حذف امتحان «${exam.title}».")
-    return LocalRepositoryResult.Success(Unit)
   }
 
   private suspend fun denyIfNotAllowed(
@@ -487,6 +589,46 @@ class GradesExamsRepository(
     return null
   }
 
+  private suspend fun checkTeacherPairWriteScope(
+    schoolId: String,
+    actorRole: SchoolRole,
+    actorProfileId: String,
+    action: ModuleAction,
+    sectionId: String,
+    subjectId: String,
+    academicYearId: String,
+  ): LocalRepositoryResult.Denied? {
+    if (actorRole != SchoolRole.TEACHER) return null
+    val scope = TeacherScopeResolver.resolveOrFailClosed(
+      resolver = teacherScopeResolver,
+      schoolId = schoolId,
+      actorRole = actorRole,
+      actorProfileId = actorProfileId,
+      requestedAcademicYearId = academicYearId,
+    )
+    val denied = when (scope) {
+      is TeacherScope.EmptyBlockedScope ->
+        TeacherScopeResolver.toDenied(SchoolModule.GRADES_EXAMS, action, scope)
+      is TeacherScope.Scoped -> when {
+        !scope.canWrite -> TeacherScopeResolver.toReadOnlyDenied(SchoolModule.GRADES_EXAMS, action)
+        !scope.allowsPair(sectionId, subjectId, academicYearId) ->
+          TeacherScopeResolver.toOutOfScopeDenied(
+            SchoolModule.GRADES_EXAMS,
+            action,
+            "الشعبة أو المادة المحددة خارج نطاق إسنادات المعلم للعام الدراسي الحالي.",
+          )
+        else -> null
+      }
+      is TeacherScope.FullSchoolScope,
+      is TeacherScope.RoleWithoutTeacherScope -> null
+    }
+    if (denied != null) {
+      audit(schoolId, actorProfileId, actorRole, "TEACHER_SCOPE_DENIED_${action.name}", false, denied.reasonAr)
+      return LocalRepositoryResult.Denied(denied)
+    }
+    return null
+  }
+
   private suspend fun audit(
     schoolId: String,
     actorProfileId: String,
@@ -495,19 +637,21 @@ class GradesExamsRepository(
     allowed: Boolean,
     summaryAr: String,
   ) {
-    schoolDao.insertAuditLog(
-      LocalAuditLogEntity(
-        id = "audit_${idGenerator()}",
-        schoolId = schoolId,
-        actorProfileId = actorProfileId,
-        actorRole = actorRole.name,
-        module = SchoolModule.GRADES_EXAMS.name,
-        action = action,
-        allowed = allowed,
-        summaryAr = summaryAr,
-        createdAtEpochMs = nowEpochMsProvider(),
+    safeAuditWrite(operation = "gradesAudit:$action") {
+      schoolDao.insertAuditLog(
+        LocalAuditLogEntity(
+          id = "audit_${idGenerator()}",
+          schoolId = schoolId,
+          actorProfileId = actorProfileId,
+          actorRole = actorRole.name,
+          module = SchoolModule.GRADES_EXAMS.name,
+          action = action,
+          allowed = allowed,
+          summaryAr = summaryAr,
+          createdAtEpochMs = nowEpochMsProvider(),
+        )
       )
-    )
+    }
   }
 
   private data class LookupBundle(

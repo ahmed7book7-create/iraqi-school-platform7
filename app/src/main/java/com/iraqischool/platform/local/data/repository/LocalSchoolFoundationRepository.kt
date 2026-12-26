@@ -1,6 +1,5 @@
 package com.iraqischool.platform.local.data.repository
 
-import android.database.sqlite.SQLiteConstraintException
 import com.iraqischool.platform.core.model.SchoolRole
 import com.iraqischool.platform.local.data.db.LocalAcademicYearEntity
 import com.iraqischool.platform.local.data.db.LocalAuditLogEntity
@@ -57,6 +56,9 @@ class LocalSchoolFoundationRepository(
   suspend fun getProfileForRole(schoolId: String, role: SchoolRole): LocalRoleProfile? =
     dao.getStaffProfileByRole(schoolId, role.name)?.toDomainOrNull()
 
+  suspend fun getProfileById(schoolId: String, profileId: String): LocalRoleProfile? =
+    dao.getStaffProfileById(schoolId, profileId)?.toDomainOrNull()
+
   /**
    * Persists a role-switch operational event without modifying any school records.
    */
@@ -75,6 +77,23 @@ class LocalSchoolFoundationRepository(
       action = "SWITCH_ROLE",
       allowed = true,
       summaryAr = "تبديل الدور المحلي التجريبي من «${previousRole.arabicLabel()}» إلى «${nextRole.arabicLabel()}» دون المساس ببيانات المدرسة.",
+    )
+  }
+
+  suspend fun recordProfileSwitch(
+    schoolId: String,
+    previousProfileId: String?,
+    nextProfile: LocalRoleProfile,
+  ) {
+    if (previousProfileId == nextProfile.id) return
+    insertAudit(
+      schoolId = schoolId,
+      actorProfileId = nextProfile.id,
+      actorRole = nextProfile.role,
+      module = "ROLE_SWITCHER",
+      action = "SWITCH_PROFILE",
+      allowed = true,
+      summaryAr = "تبديل الملف المحلي التجريبي إلى «${nextProfile.displayName}» (${nextProfile.role.arabicLabel()}) دون المساس ببيانات المدرسة.",
     )
   }
 
@@ -111,27 +130,29 @@ class LocalSchoolFoundationRepository(
       return LocalRepositoryResult.ValidationError("يجب إدخال القضاء أو المنطقة بشكل صحيح.")
     }
 
-    val existing = dao.getSchoolById(schoolId)
-      ?: return LocalRepositoryResult.NotFound("لم يتم العثور على المدرسة المحلية.")
-    val now = nowEpochMsProvider()
-    dao.updateSchoolProfile(
-      schoolId = existing.id,
-      name = cleanName,
-      district = cleanDistrict,
-      updatedAtEpochMs = now,
-    )
-    insertAudit(
-      schoolId = schoolId,
-      actorProfileId = actorProfileId,
-      actorRole = actorRole,
-      module = SchoolModule.SCHOOL_MANAGEMENT.name,
-      action = ModuleAction.UPDATE.name,
-      allowed = true,
-      summaryAr = "تحديث بيانات المدرسة المحلية إلى «$cleanName» ($cleanDistrict).",
-    )
-    val updated = dao.getSchoolById(schoolId)?.toDomain()
-      ?: return LocalRepositoryResult.Failure("تعذّرت قراءة بيانات المدرسة بعد التحديث.")
-    return LocalRepositoryResult.Success(updated)
+    return runSafeDbWrite(operation = "updateSchoolProfile") {
+      val existing = dao.getSchoolById(schoolId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("لم يتم العثور على المدرسة المحلية.")
+      val now = nowEpochMsProvider()
+      dao.updateSchoolProfile(
+        schoolId = existing.id,
+        name = cleanName,
+        district = cleanDistrict,
+        updatedAtEpochMs = now,
+      )
+      val updated = dao.getSchoolById(schoolId)?.toDomain()
+        ?: return@runSafeDbWrite LocalRepositoryResult.Failure("تعذّرت قراءة بيانات المدرسة بعد التحديث.")
+      insertAudit(
+        schoolId = schoolId,
+        actorProfileId = actorProfileId,
+        actorRole = actorRole,
+        module = SchoolModule.SCHOOL_MANAGEMENT.name,
+        action = ModuleAction.UPDATE.name,
+        allowed = true,
+        summaryAr = "تحديث بيانات المدرسة المحلية إلى «$cleanName» ($cleanDistrict).",
+      )
+      LocalRepositoryResult.Success(updated)
+    }
   }
 
   /**
@@ -183,7 +204,12 @@ class LocalSchoolFoundationRepository(
       isArchived = false,
       createdAtEpochMs = now,
     )
-    return try {
+    return runSafeDbWrite(
+      operation = "addAcademicYear",
+      onConstraint = {
+        LocalRepositoryResult.ValidationError("العام الدراسي «$cleanLabel» موجود مسبقاً في قاعدة البيانات.")
+      },
+    ) {
       dao.insertAcademicYear(entity)
       insertAudit(
         schoolId = schoolId,
@@ -195,8 +221,6 @@ class LocalSchoolFoundationRepository(
         summaryAr = "إضافة عام دراسي محلي جديد: $cleanLabel.",
       )
       LocalRepositoryResult.Success(entity.toDomain())
-    } catch (e: SQLiteConstraintException) {
-      LocalRepositoryResult.ValidationError("العام الدراسي «$cleanLabel» موجود مسبقاً في قاعدة البيانات.")
     }
   }
 
@@ -250,19 +274,21 @@ class LocalSchoolFoundationRepository(
     allowed: Boolean,
     summaryAr: String,
   ) {
-    dao.insertAuditLog(
-      LocalAuditLogEntity(
-        id = "audit_${idGenerator()}",
-        schoolId = schoolId,
-        actorProfileId = actorProfileId,
-        actorRole = actorRole.name,
-        module = module,
-        action = action,
-        allowed = allowed,
-        summaryAr = summaryAr,
-        createdAtEpochMs = nowEpochMsProvider(),
+    safeAuditWrite(operation = "audit:$module:$action") {
+      dao.insertAuditLog(
+        LocalAuditLogEntity(
+          id = "audit_${idGenerator()}",
+          schoolId = schoolId,
+          actorProfileId = actorProfileId,
+          actorRole = actorRole.name,
+          module = module,
+          action = action,
+          allowed = allowed,
+          summaryAr = summaryAr,
+          createdAtEpochMs = nowEpochMsProvider(),
+        )
       )
-    )
+    }
   }
 
   private fun LocalSchoolEntity.toDomain() = LocalSchoolInfo(

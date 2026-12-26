@@ -24,6 +24,8 @@ import com.iraqischool.platform.local.data.repository.TeacherManagementRepositor
 import com.iraqischool.platform.local.data.seed.IraqiDemoSchoolSeeder
 import com.iraqischool.platform.local.data.seed.P22AcademicDemoSeeder
 import com.iraqischool.platform.local.data.seed.P23AcademicRecordsDemoSeeder
+import com.iraqischool.platform.local.data.seed.P32TeacherLinksDemoSeeder
+import com.iraqischool.platform.local.security.TeacherScopeResolver
 import com.iraqischool.platform.local.model.AttendanceStatus
 import com.iraqischool.platform.local.model.ExamType
 import com.iraqischool.platform.local.model.GradeCalculator
@@ -103,15 +105,17 @@ class P23RelationalAndRecordsTest {
     P22AcademicDemoSeeder(db.p22SeedDao()).ensureSeeded(seed.schoolId)
     val p23Seeder = P23AcademicRecordsDemoSeeder(db.p23SeedDao())
     p23Seeder.ensureSeeded(seed.schoolId)
+    P32TeacherLinksDemoSeeder(db).ensureSeeded(seed.schoolId)
+    val scopeResolver = TeacherScopeResolver(db.localSchoolDao(), db.teacherDao())
     return Stack(
       db = db,
       schoolId = seed.schoolId,
       foundationRepo = foundationRepo,
-      schoolRepo = SchoolAdminRepository(db.localSchoolDao(), db.schoolStructureDao(), db.teacherDao(), db.studentDao()),
+      schoolRepo = SchoolAdminRepository(db.localSchoolDao(), db.schoolStructureDao(), db.teacherDao(), db.studentDao(), teacherScopeResolver = scopeResolver),
       teacherRepo = TeacherManagementRepository(db.localSchoolDao(), db.schoolStructureDao(), db.teacherDao()),
-      studentRepo = StudentManagementRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao()),
-      attendanceRepo = AttendanceRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.attendanceDao()),
-      gradesRepo = GradesExamsRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.gradesExamsDao()),
+      studentRepo = StudentManagementRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), teacherScopeResolver = scopeResolver),
+      attendanceRepo = AttendanceRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.attendanceDao(), teacherScopeResolver = scopeResolver),
+      gradesRepo = GradesExamsRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.gradesExamsDao(), teacherScopeResolver = scopeResolver),
       p23Seeder = p23Seeder,
     )
   }
@@ -196,11 +200,11 @@ class P23RelationalAndRecordsTest {
 
     // Also block recording attendance/grades for student in wrong section
     assertTrue(
-      s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, "prof_t", "sec_demo_p6_a", "std_demo_01", "2026-12-22", AttendanceStatus.PRESENT)
+      s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, P32TeacherLinksDemoSeeder.TEACHER_1_PROFILE_ID, "sec_demo_s4_a", "std_demo_01", "2026-12-22", AttendanceStatus.PRESENT)
         is LocalRepositoryResult.ValidationError
     )
     assertTrue(
-      s.gradesRepo.recordOrUpdateStudentGrade(s.schoolId, SchoolRole.TEACHER, "prof_t", "exam_demo_sci_draft", "std_demo_01", 15.0)
+      s.gradesRepo.recordOrUpdateStudentGrade(s.schoolId, SchoolRole.TEACHER, P32TeacherLinksDemoSeeder.TEACHER_1_PROFILE_ID, "exam_demo_math_locked", "std_demo_01", 15.0)
         is LocalRepositoryResult.ValidationError
     )
   }
@@ -209,26 +213,27 @@ class P23RelationalAndRecordsTest {
   fun `attendance supports all 4 statuses, prevents duplicates, validates dates, and computes stats`() = runBlocking {
     val s = createSeededStack()
 
+    val teacher2Id = P32TeacherLinksDemoSeeder.TEACHER_2_PROFILE_ID
     // Invalid date rejected
     assertTrue(
-      s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, "prof_t", "sec_demo_p1_a", "std_demo_01", "2026-02-30", AttendanceStatus.PRESENT)
+      s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, teacher2Id, "sec_demo_p1_a", "std_demo_01", "2026-02-30", AttendanceStatus.PRESENT)
         is LocalRepositoryResult.ValidationError
     )
 
     // Record all 4 statuses on a fresh day
-    val r1 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, "prof_t", "sec_demo_p1_a", "std_demo_01", "2026-12-25", AttendanceStatus.PRESENT)
-    val r2 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, "prof_t", "sec_demo_p1_a", "std_demo_02", "2026-12-25", AttendanceStatus.LATE, "تأخر 15 دقيقة")
-    val r3 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, "prof_t", "sec_demo_p1_b", "std_demo_03", "2026-12-25", AttendanceStatus.ABSENT)
+    val r1 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, teacher2Id, "sec_demo_p1_a", "std_demo_01", "2026-12-25", AttendanceStatus.PRESENT)
+    val r2 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, teacher2Id, "sec_demo_p1_a", "std_demo_02", "2026-12-25", AttendanceStatus.LATE, "تأخر 15 دقيقة")
+    val r3 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.PRINCIPAL, principalId(), "sec_demo_p1_b", "std_demo_03", "2026-12-25", AttendanceStatus.ABSENT)
     val r4 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.VICE_PRINCIPAL, "prof_vp", "sec_demo_p6_a", "std_demo_04", "2026-12-25", AttendanceStatus.EXCUSED, "إجازة")
     assertTrue(r1 is LocalRepositoryResult.Success && r2 is LocalRepositoryResult.Success && r3 is LocalRepositoryResult.Success && r4 is LocalRepositoryResult.Success)
 
     // Duplicate same student + same day -> BLOCKED
-    val dup = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, "prof_t", "sec_demo_p1_a", "std_demo_01", "2026-12-25", AttendanceStatus.ABSENT)
+    val dup = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, teacher2Id, "sec_demo_p1_a", "std_demo_01", "2026-12-25", AttendanceStatus.ABSENT)
     assertTrue(dup is LocalRepositoryResult.ValidationError)
 
-    // Update status allowed for TEACHER
+    // Update status allowed for assigned TEACHER
     val id1 = (r1 as LocalRepositoryResult.Success).data
-    assertTrue(s.attendanceRepo.updateAttendanceRecord(s.schoolId, SchoolRole.TEACHER, "prof_t", id1, AttendanceStatus.EXCUSED, "عذر رسمي") is LocalRepositoryResult.Success)
+    assertTrue(s.attendanceRepo.updateAttendanceRecord(s.schoolId, SchoolRole.TEACHER, teacher2Id, id1, AttendanceStatus.EXCUSED, "عذر رسمي") is LocalRepositoryResult.Success)
 
     val dayRecords = (s.attendanceRepo.observeAttendanceRecords(s.schoolId, SchoolRole.PRINCIPAL).first() as LocalRepositoryResult.Success).data
       .filter { it.attendanceDateIso == "2026-12-25" }
@@ -246,23 +251,24 @@ class P23RelationalAndRecordsTest {
   fun `grades workflow validates score bounds, calculates totals accurately, locks atomically, and enforces documented reopen`() = runBlocking {
     val s = createSeededStack()
 
+    val teacher1Id = P32TeacherLinksDemoSeeder.TEACHER_1_PROFILE_ID
     val examId = (s.gradesRepo.createExam(
-      s.schoolId, SchoolRole.TEACHER, "prof_t",
+      s.schoolId, SchoolRole.TEACHER, teacher1Id,
       "sec_demo_i1_a", "subj_demo_math", "اختبار الفصل الأول", ExamType.MONTHLY, "2026-12-24", 50.0, 25.0,
     ) as LocalRepositoryResult.Success).data
 
     // Invalid scores blocked (over max, negative, NaN, Infinity)
-    assertTrue(s.gradesRepo.recordOrUpdateStudentGrade(s.schoolId, SchoolRole.TEACHER, "prof_t", examId, "std_demo_05", 50.5) is LocalRepositoryResult.ValidationError)
-    assertTrue(s.gradesRepo.recordOrUpdateStudentGrade(s.schoolId, SchoolRole.TEACHER, "prof_t", examId, "std_demo_05", -1.0) is LocalRepositoryResult.ValidationError)
-    assertTrue(s.gradesRepo.recordOrUpdateStudentGrade(s.schoolId, SchoolRole.TEACHER, "prof_t", examId, "std_demo_05", Double.NaN) is LocalRepositoryResult.ValidationError)
-    assertTrue(s.gradesRepo.recordOrUpdateStudentGrade(s.schoolId, SchoolRole.TEACHER, "prof_t", examId, "std_demo_05", Double.POSITIVE_INFINITY) is LocalRepositoryResult.ValidationError)
+    assertTrue(s.gradesRepo.recordOrUpdateStudentGrade(s.schoolId, SchoolRole.TEACHER, teacher1Id, examId, "std_demo_05", 50.5) is LocalRepositoryResult.ValidationError)
+    assertTrue(s.gradesRepo.recordOrUpdateStudentGrade(s.schoolId, SchoolRole.TEACHER, teacher1Id, examId, "std_demo_05", -1.0) is LocalRepositoryResult.ValidationError)
+    assertTrue(s.gradesRepo.recordOrUpdateStudentGrade(s.schoolId, SchoolRole.TEACHER, teacher1Id, examId, "std_demo_05", Double.NaN) is LocalRepositoryResult.ValidationError)
+    assertTrue(s.gradesRepo.recordOrUpdateStudentGrade(s.schoolId, SchoolRole.TEACHER, teacher1Id, examId, "std_demo_05", Double.POSITIVE_INFINITY) is LocalRepositoryResult.ValidationError)
 
     // Cannot approve straight from DRAFT
     assertTrue(s.gradesRepo.approveAndLockExam(s.schoolId, SchoolRole.PRINCIPAL, principalId(), examId) is LocalRepositoryResult.ValidationError)
 
     // Enter valid scores (std_demo_05 = 45/50 -> 90% امتياز, std_demo_06 = 20/50 -> 40% راسب)
-    assertTrue(s.gradesRepo.recordOrUpdateStudentGrade(s.schoolId, SchoolRole.TEACHER, "prof_t", examId, "std_demo_05", 45.0) is LocalRepositoryResult.Success)
-    assertTrue(s.gradesRepo.recordOrUpdateStudentGrade(s.schoolId, SchoolRole.TEACHER, "prof_t", examId, "std_demo_06", 20.0) is LocalRepositoryResult.Success)
+    assertTrue(s.gradesRepo.recordOrUpdateStudentGrade(s.schoolId, SchoolRole.TEACHER, teacher1Id, examId, "std_demo_05", 45.0) is LocalRepositoryResult.Success)
+    assertTrue(s.gradesRepo.recordOrUpdateStudentGrade(s.schoolId, SchoolRole.TEACHER, teacher1Id, examId, "std_demo_06", 20.0) is LocalRepositoryResult.Success)
 
     // Verify math calculations
     val grades = (s.gradesRepo.observeGradesForExam(s.schoolId, SchoolRole.PRINCIPAL, examId).first() as LocalRepositoryResult.Success).data
@@ -277,8 +283,8 @@ class P23RelationalAndRecordsTest {
     assertEquals("راسب", GradeCalculator.gradeBandAr(40.0))
 
     // Submit for review -> TEACHER CANNOT approve/lock
-    assertTrue(s.gradesRepo.submitExamForReview(s.schoolId, SchoolRole.TEACHER, "prof_t", examId) is LocalRepositoryResult.Success)
-    assertTrue(s.gradesRepo.approveAndLockExam(s.schoolId, SchoolRole.TEACHER, "prof_t", examId) is LocalRepositoryResult.Denied)
+    assertTrue(s.gradesRepo.submitExamForReview(s.schoolId, SchoolRole.TEACHER, teacher1Id, examId) is LocalRepositoryResult.Success)
+    assertTrue(s.gradesRepo.approveAndLockExam(s.schoolId, SchoolRole.TEACHER, teacher1Id, examId) is LocalRepositoryResult.Denied)
 
     // VICE_PRINCIPAL approves and locks atomically
     assertTrue(s.gradesRepo.approveAndLockExam(s.schoolId, SchoolRole.VICE_PRINCIPAL, "prof_vp", examId) is LocalRepositoryResult.Success)
@@ -290,7 +296,7 @@ class P23RelationalAndRecordsTest {
     assertTrue(s.gradesRepo.deleteExam(s.schoolId, SchoolRole.PRINCIPAL, principalId(), examId) is LocalRepositoryResult.ValidationError)
 
     // Reopen requires PRINCIPAL/VICE_PRINCIPAL AND non-blank reason >= 5 chars
-    assertTrue(s.gradesRepo.reopenLockedExam(s.schoolId, SchoolRole.TEACHER, "prof_t", examId, "تصحيح خطأ مطبعي") is LocalRepositoryResult.Denied)
+    assertTrue(s.gradesRepo.reopenLockedExam(s.schoolId, SchoolRole.TEACHER, teacher1Id, examId, "تصحيح خطأ مطبعي") is LocalRepositoryResult.Denied)
     assertTrue(s.gradesRepo.reopenLockedExam(s.schoolId, SchoolRole.PRINCIPAL, principalId(), examId, "لا") is LocalRepositoryResult.ValidationError)
     assertTrue(s.gradesRepo.reopenLockedExam(s.schoolId, SchoolRole.PRINCIPAL, principalId(), examId, "تصحيح درجة وفق قرار لجنة الامتحان") is LocalRepositoryResult.Success)
 
@@ -308,24 +314,26 @@ class P23RelationalAndRecordsTest {
     val grdApproveAllowed = setOf(SchoolRole.PRINCIPAL, SchoolRole.VICE_PRINCIPAL)
 
     for (role in SchoolRole.entries) {
-      val attRead = s.attendanceRepo.observeAttendanceRecords(s.schoolId, role).first()
+      val actorT1 = if (role == SchoolRole.TEACHER) P32TeacherLinksDemoSeeder.TEACHER_1_PROFILE_ID else "p_$role"
+      val actorT2 = if (role == SchoolRole.TEACHER) P32TeacherLinksDemoSeeder.TEACHER_2_PROFILE_ID else "p_$role"
+      val attRead = s.attendanceRepo.observeAttendanceRecords(s.schoolId, role, actorT1).first()
       assertEquals("Attendance VIEW mismatch for $role", role in attViewAllowed, attRead is LocalRepositoryResult.Success)
 
       val uniqueDate = "2026-11-${10 + role.ordinal}"
-      val attCreate = s.attendanceRepo.recordAttendance(s.schoolId, role, "p_$role", "sec_demo_p1_a", "std_demo_01", uniqueDate, AttendanceStatus.PRESENT)
+      val attCreate = s.attendanceRepo.recordAttendance(s.schoolId, role, actorT2, "sec_demo_p1_a", "std_demo_01", uniqueDate, AttendanceStatus.PRESENT)
       assertEquals("Attendance CREATE mismatch for $role", role in attWriteAllowed, attCreate is LocalRepositoryResult.Success)
       if (role !in attWriteAllowed) {
         assertTrue("Attendance CREATE must be Denied for $role", attCreate is LocalRepositoryResult.Denied)
       }
 
-      val grdRead = s.gradesRepo.observeExams(s.schoolId, role).first()
-      val grdDetail = s.gradesRepo.observeGradesForExam(s.schoolId, role, "exam_demo_math_locked").first()
-      val grdSum = s.gradesRepo.observeStudentGradeSummaries(s.schoolId, role).first()
+      val grdRead = s.gradesRepo.observeExams(s.schoolId, role, actorT1).first()
+      val grdDetail = s.gradesRepo.observeGradesForExam(s.schoolId, role, "exam_demo_math_locked", actorT1).first()
+      val grdSum = s.gradesRepo.observeStudentGradeSummaries(s.schoolId, role, actorT1).first()
       assertEquals("Grades VIEW mismatch for $role", role in grdViewAllowed, grdRead is LocalRepositoryResult.Success)
       assertEquals("Locked grades VIEW mismatch for $role", role in grdViewAllowed, grdDetail is LocalRepositoryResult.Success)
       assertEquals("Grades summaries VIEW mismatch for $role", role in grdViewAllowed, grdSum is LocalRepositoryResult.Success)
 
-      val approve = s.gradesRepo.approveAndLockExam(s.schoolId, role, "p_$role", "exam_demo_arab_review")
+      val approve = s.gradesRepo.approveAndLockExam(s.schoolId, role, actorT2, "exam_demo_arab_review")
       if (role in grdApproveAllowed) {
         assertFalse("Approve must not be Denied for $role", approve is LocalRepositoryResult.Denied)
       } else {
@@ -347,7 +355,7 @@ class P23RelationalAndRecordsTest {
     val concurrent = (1..5).map { async(Dispatchers.Default) { s1.p23Seeder.ensureSeeded(s1.schoolId) } }.awaitAll()
     assertTrue(concurrent.none { it })
 
-    val attId = (s1.attendanceRepo.recordAttendance(s1.schoolId, SchoolRole.TEACHER, "prof_t", "sec_demo_p1_a", "std_demo_01", "2026-12-29", AttendanceStatus.LATE, "تأخر") as LocalRepositoryResult.Success).data
+    val attId = (s1.attendanceRepo.recordAttendance(s1.schoolId, SchoolRole.TEACHER, P32TeacherLinksDemoSeeder.TEACHER_2_PROFILE_ID, "sec_demo_p1_a", "std_demo_01", "2026-12-29", AttendanceStatus.LATE, "تأخر") as LocalRepositoryResult.Success).data
     s1.db.close()
 
     val context = ApplicationProvider.getApplicationContext<Context>()

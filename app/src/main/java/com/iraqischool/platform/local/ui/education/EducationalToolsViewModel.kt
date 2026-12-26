@@ -27,7 +27,8 @@ import com.iraqischool.platform.local.model.SubjectModel
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.LocalAppContainer
-import com.iraqischool.platform.ui.FeedbackTone
+import com.iraqischool.platform.local.ui.launchSafeMutation
+import com.iraqischool.platform.local.ui.launchSafeObservation
 import com.iraqischool.platform.ui.UserFeedbackBanner
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +38,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class EducationalToolTab(val labelAr: String, val testTag: String) {
   LESSON_PLANS("خطط الدروس", "edu_tab_plans"),
@@ -65,6 +66,7 @@ data class EducationalToolsUiState(
   val questions: List<BankQuestionModel> = emptyList(),
   val classroomNotes: List<ClassroomAssessmentNoteModel> = emptyList(),
   val deniedMessageAr: String? = null,
+  val isSaving: Boolean = false,
   val banner: UserFeedbackBanner? = null,
 ) {
   val canCreate: Boolean
@@ -130,27 +132,32 @@ class EducationalToolsViewModel(
 
   private val _uiState = MutableStateFlow(EducationalToolsUiState(todayIso = todayIsoProvider()))
   val uiState: StateFlow<EducationalToolsUiState> = _uiState.asStateFlow()
+  private val mutationGuard = AtomicBoolean(false)
 
   init {
     observe()
   }
 
   private fun observe() {
-    viewModelScope.launch {
+    launchSafeObservation(
+      operation = "education_tools_observe",
+      onError = { err ->
+        _uiState.update { it.copy(isLoading = false, banner = UserFeedbackBanner(err.userMessageAr, err.tone)) }
+      },
+    ) {
       combine(
         foundationRepository.observePrimarySchool().filterNotNull(),
         sessionManager.sessionFlow,
       ) { school, session -> school to session }
         .flatMapLatest { (school, session) ->
           val role = session.activeRole
-          val profileId = session.activeProfileId ?: ""
+          val profileId = session.activeProfileId?.takeIf { it.isNotBlank() }
           combine(
-            foundationRepository.observeAcademicYears(school.id),
-            schoolAdminRepository.observeSchoolAdminSnapshot(school.id, role),
-            studentRepository.observeStudents(school.id, role),
-            toolsRepository.observeToolsSnapshot(school.id, role),
+            schoolAdminRepository.observeSchoolAdminSnapshot(school.id, role, profileId),
+            studentRepository.observeStudents(school.id, role, profileId),
+            toolsRepository.observeToolsSnapshot(school.id, role, profileId),
             foundationRepository.observeRoleProfiles(school.id),
-          ) { years, adminRes, studentsRes, toolsRes, profiles ->
+          ) { adminRes, studentsRes, toolsRes, profiles ->
             val admin = (adminRes as? LocalRepositoryResult.Success)?.data
             val students = (studentsRes as? LocalRepositoryResult.Success)?.data.orEmpty()
             val tools = (toolsRes as? LocalRepositoryResult.Success)?.data
@@ -158,8 +165,10 @@ class EducationalToolsViewModel(
             ObservedToolsBundle(
               schoolId = school.id,
               role = role,
-              profileId = profileId.ifBlank { profiles.firstOrNull { it.role == role }?.id ?: "unknown" },
-              years = years,
+              profileId = profileId ?: if (role == SchoolRole.TEACHER) "" else {
+                profiles.firstOrNull { it.role == role }?.id ?: "unknown"
+              },
+              years = admin?.academicYears.orEmpty(),
               grades = admin?.gradeLevels.orEmpty(),
               sections = admin?.sections.orEmpty(),
               subjects = admin?.subjects.orEmpty(),
@@ -214,7 +223,9 @@ class EducationalToolsViewModel(
     activities: String,
     homework: String,
     status: LessonPlanStatus,
-  ) = runMutation("تم حفظ خطة الدرس بنجاح.") { s ->
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم حفظ خطة الدرس بنجاح.", onSuccess, onFailure) { s ->
     toolsRepository.createLessonPlan(
       schoolId = s.schoolId,
       actorRole = s.activeRole,
@@ -239,7 +250,11 @@ class EducationalToolsViewModel(
       toolsRepository.updateLessonPlanStatus(s.schoolId, s.activeRole, s.activeProfileId, planId, status)
     }
 
-  fun deleteLessonPlan(planId: String) = runMutation("تم حذف خطة الدرس.") { s ->
+  fun deleteLessonPlan(
+    planId: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم حذف خطة الدرس.", onSuccess, onFailure) { s ->
     toolsRepository.deleteLessonPlan(s.schoolId, s.activeRole, s.activeProfileId, planId)
   }
 
@@ -253,7 +268,9 @@ class EducationalToolsViewModel(
     optionsText: String,
     correctAnswer: String,
     marks: Double,
-  ) = runMutation("تمت إضافة السؤال إلى بنك الأسئلة.") { s ->
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تمت إضافة السؤال إلى بنك الأسئلة.", onSuccess, onFailure) { s ->
     toolsRepository.createQuestion(
       schoolId = s.schoolId,
       actorRole = s.activeRole,
@@ -270,7 +287,11 @@ class EducationalToolsViewModel(
     )
   }
 
-  fun deleteQuestion(questionId: String) = runMutation("تم حذف السؤال من بنك الأسئلة.") { s ->
+  fun deleteQuestion(
+    questionId: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم حذف السؤال من بنك الأسئلة.", onSuccess, onFailure) { s ->
     toolsRepository.deleteQuestion(s.schoolId, s.activeRole, s.activeProfileId, questionId)
   }
 
@@ -283,7 +304,9 @@ class EducationalToolsViewModel(
     rating: Int,
     observation: String,
     recommendedAction: String,
-  ) = runMutation("تم تسجيل ملاحظة التقييم الصفي.") { s ->
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم تسجيل ملاحظة التقييم الصفي.", onSuccess, onFailure) { s ->
     toolsRepository.createClassroomNote(
       schoolId = s.schoolId,
       actorRole = s.activeRole,
@@ -299,25 +322,32 @@ class EducationalToolsViewModel(
     )
   }
 
-  fun deleteClassroomNote(noteId: String) = runMutation("تم حذف ملاحظة التقييم الصفي.") { s ->
+  fun deleteClassroomNote(
+    noteId: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم حذف ملاحظة التقييم الصفي.", onSuccess, onFailure) { s ->
     toolsRepository.deleteClassroomNote(s.schoolId, s.activeRole, s.activeProfileId, noteId)
   }
 
   private fun <T> runMutation(
     successMsg: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
     block: suspend (EducationalToolsUiState) -> LocalRepositoryResult<T>,
   ) {
     val snap = _uiState.value
     if (snap.schoolId.isBlank()) return
-    viewModelScope.launch {
-      val banner = when (val res = block(snap)) {
-        is LocalRepositoryResult.Success -> UserFeedbackBanner(successMsg, FeedbackTone.SUCCESS)
-        is LocalRepositoryResult.Denied -> UserFeedbackBanner(res.decision.reasonAr, FeedbackTone.ERROR)
-        is LocalRepositoryResult.ValidationError -> UserFeedbackBanner(res.messageAr, FeedbackTone.WARNING)
-        is LocalRepositoryResult.NotFound -> UserFeedbackBanner(res.messageAr, FeedbackTone.WARNING)
-        is LocalRepositoryResult.Failure -> UserFeedbackBanner(res.messageAr, FeedbackTone.ERROR)
-      }
-      _uiState.update { it.copy(banner = banner) }
+    launchSafeMutation(
+      operation = "education_tools_mutation",
+      inFlightGuard = mutationGuard,
+      successMessage = successMsg,
+      onSavingChanged = { saving -> _uiState.update { it.copy(isSaving = saving) } },
+      onBanner = { banner -> _uiState.update { it.copy(banner = banner) } },
+      onSuccess = { onSuccess() },
+      onFailure = onFailure,
+    ) {
+      block(snap)
     }
   }
 

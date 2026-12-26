@@ -8,6 +8,146 @@ import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Read-only dependency breakdown for `local_academic_years` across all 13 Room Schema v6 RESTRICT FKs.
+ */
+data class AcademicYearDependencyCounts(
+  val sectionsCount: Int,
+  val assignmentsCount: Int,
+  val studentsCount: Int,
+  val attendanceCount: Int,
+  val examsCount: Int,
+  val calendarEventsCount: Int,
+  val tasksCount: Int,
+  val invoicesCount: Int,
+  val vouchersCount: Int,
+  val lessonPlansCount: Int,
+  val questionsCount: Int,
+  val classroomNotesCount: Int,
+  val officeDocumentsCount: Int,
+) {
+  val total: Int
+    get() = sectionsCount + assignmentsCount + studentsCount + attendanceCount + examsCount +
+      calendarEventsCount + tasksCount + invoicesCount + vouchersCount +
+      lessonPlansCount + questionsCount + classroomNotesCount + officeDocumentsCount
+
+  fun describeNonZeroAr(): String = buildList {
+    if (sectionsCount > 0) add("$sectionsCount شعبة")
+    if (assignmentsCount > 0) add("$assignmentsCount إسناد")
+    if (studentsCount > 0) add("$studentsCount طالب")
+    if (attendanceCount > 0) add("$attendanceCount سجل حضور")
+    if (examsCount > 0) add("$examsCount امتحان")
+    if (calendarEventsCount > 0) add("$calendarEventsCount حدث تقويم")
+    if (tasksCount > 0) add("$tasksCount مهمة")
+    if (invoicesCount > 0) add("$invoicesCount فاتورة")
+    if (vouchersCount > 0) add("$vouchersCount سند مالي")
+    if (lessonPlansCount > 0) add("$lessonPlansCount خطة درس")
+    if (questionsCount > 0) add("$questionsCount سؤال")
+    if (classroomNotesCount > 0) add("$classroomNotesCount ملاحظة صفية")
+    if (officeDocumentsCount > 0) add("$officeDocumentsCount معاملة إدارية")
+  }.joinToString("، ")
+}
+
+/**
+ * Read-only dependency breakdown for `local_grade_levels` across all 8 Room Schema v6 RESTRICT FKs.
+ */
+data class GradeLevelDependencyCounts(
+  val sectionsCount: Int,
+  val studentsCount: Int,
+  val attendanceCount: Int,
+  val examsCount: Int,
+  val calendarEventsCount: Int,
+  val lessonPlansCount: Int,
+  val questionsCount: Int,
+  val classroomNotesCount: Int,
+) {
+  val total: Int
+    get() = sectionsCount + studentsCount + attendanceCount + examsCount +
+      calendarEventsCount + lessonPlansCount + questionsCount + classroomNotesCount
+
+  fun describeNonZeroAr(): String = buildList {
+    if (sectionsCount > 0) add("$sectionsCount شعبة")
+    if (studentsCount > 0) add("$studentsCount طالب")
+    if (attendanceCount > 0) add("$attendanceCount سجل حضور")
+    if (examsCount > 0) add("$examsCount امتحان")
+    if (calendarEventsCount > 0) add("$calendarEventsCount حدث تقويم")
+    if (lessonPlansCount > 0) add("$lessonPlansCount خطة درس")
+    if (questionsCount > 0) add("$questionsCount سؤال")
+    if (classroomNotesCount > 0) add("$classroomNotesCount ملاحظة صفية")
+  }.joinToString("، ")
+}
+
+/**
+ * Read-only dependency breakdown for `local_sections` across all 7 Room Schema v6 RESTRICT FKs.
+ */
+data class SectionDependencyCounts(
+  val assignmentsCount: Int,
+  val studentsCount: Int,
+  val attendanceCount: Int,
+  val examsCount: Int,
+  val calendarEventsCount: Int,
+  val lessonPlansCount: Int,
+  val classroomNotesCount: Int,
+) {
+  val total: Int
+    get() = assignmentsCount + studentsCount + attendanceCount + examsCount +
+      calendarEventsCount + lessonPlansCount + classroomNotesCount
+
+  fun describeNonZeroAr(): String = buildList {
+    if (assignmentsCount > 0) add("$assignmentsCount إسناد تدريس")
+    if (studentsCount > 0) add("$studentsCount طالب")
+    if (attendanceCount > 0) add("$attendanceCount سجل حضور")
+    if (examsCount > 0) add("$examsCount امتحان")
+    if (calendarEventsCount > 0) add("$calendarEventsCount حدث تقويم")
+    if (lessonPlansCount > 0) add("$lessonPlansCount خطة درس")
+    if (classroomNotesCount > 0) add("$classroomNotesCount ملاحظة صفية")
+  }.joinToString("، ")
+}
+
+/**
+ * Read-only dependency breakdown for `local_subjects` across all 5 Room Schema v6 RESTRICT FKs.
+ */
+data class SubjectDependencyCounts(
+  val assignmentsCount: Int,
+  val examsCount: Int,
+  val lessonPlansCount: Int,
+  val questionsCount: Int,
+  val classroomNotesCount: Int,
+) {
+  val total: Int
+    get() = assignmentsCount + examsCount + lessonPlansCount + questionsCount + classroomNotesCount
+
+  fun describeNonZeroAr(): String = buildList {
+    if (assignmentsCount > 0) add("$assignmentsCount إسناد تدريس")
+    if (examsCount > 0) add("$examsCount امتحان")
+    if (lessonPlansCount > 0) add("$lessonPlansCount خطة درس")
+    if (questionsCount > 0) add("$questionsCount سؤال")
+    if (classroomNotesCount > 0) add("$classroomNotesCount ملاحظة صفية")
+  }.joinToString("، ")
+}
+
+/**
+ * Read-only dependency breakdown for `local_students` across all 5 Room Schema v6 RESTRICT FKs.
+ */
+data class StudentDependencyCounts(
+  val attendanceCount: Int,
+  val gradesCount: Int,
+  val invoicesCount: Int,
+  val vouchersCount: Int,
+  val classroomNotesCount: Int,
+) {
+  val total: Int
+    get() = attendanceCount + gradesCount + invoicesCount + vouchersCount + classroomNotesCount
+
+  fun describeNonZeroAr(): String = buildList {
+    if (attendanceCount > 0) add("$attendanceCount سجل حضور")
+    if (gradesCount > 0) add("$gradesCount درجة")
+    if (invoicesCount > 0) add("$invoicesCount فاتورة")
+    if (vouchersCount > 0) add("$vouchersCount سند مالي")
+    if (classroomNotesCount > 0) add("$classroomNotesCount ملاحظة صفية")
+  }.joinToString("، ")
+}
+
 @Dao
 interface SchoolStructureDao {
 
@@ -108,6 +248,67 @@ interface SchoolStructureDao {
   @Query("SELECT COUNT(*) FROM local_teacher_assignments WHERE schoolId = :schoolId AND subjectId = :subjectId")
   suspend fun countAssignmentsForSubject(schoolId: String, subjectId: String): Int
 
+  @Query(
+    """
+    SELECT
+      (SELECT COUNT(*) FROM local_sections WHERE schoolId = :schoolId AND academicYearId = :yearId) AS sectionsCount,
+      (SELECT COUNT(*) FROM local_teacher_assignments WHERE schoolId = :schoolId AND academicYearId = :yearId) AS assignmentsCount,
+      (SELECT COUNT(*) FROM local_students WHERE schoolId = :schoolId AND academicYearId = :yearId) AS studentsCount,
+      (SELECT COUNT(*) FROM local_attendance_records WHERE schoolId = :schoolId AND academicYearId = :yearId) AS attendanceCount,
+      (SELECT COUNT(*) FROM local_exams WHERE schoolId = :schoolId AND academicYearId = :yearId) AS examsCount,
+      (SELECT COUNT(*) FROM local_calendar_events WHERE schoolId = :schoolId AND academicYearId = :yearId) AS calendarEventsCount,
+      (SELECT COUNT(*) FROM local_school_tasks WHERE schoolId = :schoolId AND academicYearId = :yearId) AS tasksCount,
+      (SELECT COUNT(*) FROM local_student_invoices WHERE schoolId = :schoolId AND academicYearId = :yearId) AS invoicesCount,
+      (SELECT COUNT(*) FROM local_financial_vouchers WHERE schoolId = :schoolId AND academicYearId = :yearId) AS vouchersCount,
+      (SELECT COUNT(*) FROM local_lesson_plans WHERE schoolId = :schoolId AND academicYearId = :yearId) AS lessonPlansCount,
+      (SELECT COUNT(*) FROM local_question_bank WHERE schoolId = :schoolId AND academicYearId = :yearId) AS questionsCount,
+      (SELECT COUNT(*) FROM local_classroom_notes WHERE schoolId = :schoolId AND academicYearId = :yearId) AS classroomNotesCount,
+      (SELECT COUNT(*) FROM local_office_documents WHERE schoolId = :schoolId AND academicYearId = :yearId) AS officeDocumentsCount
+    """,
+  )
+  suspend fun countDependenciesForAcademicYear(schoolId: String, yearId: String): AcademicYearDependencyCounts
+
+  @Query(
+    """
+    SELECT
+      (SELECT COUNT(*) FROM local_sections WHERE schoolId = :schoolId AND gradeLevelId = :gradeLevelId) AS sectionsCount,
+      (SELECT COUNT(*) FROM local_students WHERE schoolId = :schoolId AND gradeLevelId = :gradeLevelId) AS studentsCount,
+      (SELECT COUNT(*) FROM local_attendance_records WHERE schoolId = :schoolId AND gradeLevelId = :gradeLevelId) AS attendanceCount,
+      (SELECT COUNT(*) FROM local_exams WHERE schoolId = :schoolId AND gradeLevelId = :gradeLevelId) AS examsCount,
+      (SELECT COUNT(*) FROM local_calendar_events WHERE schoolId = :schoolId AND gradeLevelId = :gradeLevelId) AS calendarEventsCount,
+      (SELECT COUNT(*) FROM local_lesson_plans WHERE schoolId = :schoolId AND gradeLevelId = :gradeLevelId) AS lessonPlansCount,
+      (SELECT COUNT(*) FROM local_question_bank WHERE schoolId = :schoolId AND gradeLevelId = :gradeLevelId) AS questionsCount,
+      (SELECT COUNT(*) FROM local_classroom_notes WHERE schoolId = :schoolId AND gradeLevelId = :gradeLevelId) AS classroomNotesCount
+    """,
+  )
+  suspend fun countDependenciesForGradeLevel(schoolId: String, gradeLevelId: String): GradeLevelDependencyCounts
+
+  @Query(
+    """
+    SELECT
+      (SELECT COUNT(*) FROM local_teacher_assignments WHERE schoolId = :schoolId AND sectionId = :sectionId) AS assignmentsCount,
+      (SELECT COUNT(*) FROM local_students WHERE schoolId = :schoolId AND sectionId = :sectionId) AS studentsCount,
+      (SELECT COUNT(*) FROM local_attendance_records WHERE schoolId = :schoolId AND sectionId = :sectionId) AS attendanceCount,
+      (SELECT COUNT(*) FROM local_exams WHERE schoolId = :schoolId AND sectionId = :sectionId) AS examsCount,
+      (SELECT COUNT(*) FROM local_calendar_events WHERE schoolId = :schoolId AND sectionId = :sectionId) AS calendarEventsCount,
+      (SELECT COUNT(*) FROM local_lesson_plans WHERE schoolId = :schoolId AND sectionId = :sectionId) AS lessonPlansCount,
+      (SELECT COUNT(*) FROM local_classroom_notes WHERE schoolId = :schoolId AND sectionId = :sectionId) AS classroomNotesCount
+    """,
+  )
+  suspend fun countDependenciesForSection(schoolId: String, sectionId: String): SectionDependencyCounts
+
+  @Query(
+    """
+    SELECT
+      (SELECT COUNT(*) FROM local_teacher_assignments WHERE schoolId = :schoolId AND subjectId = :subjectId) AS assignmentsCount,
+      (SELECT COUNT(*) FROM local_exams WHERE schoolId = :schoolId AND subjectId = :subjectId) AS examsCount,
+      (SELECT COUNT(*) FROM local_lesson_plans WHERE schoolId = :schoolId AND subjectId = :subjectId) AS lessonPlansCount,
+      (SELECT COUNT(*) FROM local_question_bank WHERE schoolId = :schoolId AND subjectId = :subjectId) AS questionsCount,
+      (SELECT COUNT(*) FROM local_classroom_notes WHERE schoolId = :schoolId AND subjectId = :subjectId) AS classroomNotesCount
+    """,
+  )
+  suspend fun countDependenciesForSubject(schoolId: String, subjectId: String): SubjectDependencyCounts
+
   @Query("SELECT COUNT(*) FROM local_grade_levels WHERE schoolId = :schoolId")
   suspend fun countGradeLevels(schoolId: String): Int
 
@@ -129,6 +330,9 @@ interface TeacherDao {
 
   @Query("SELECT * FROM local_teachers WHERE id = :id AND schoolId = :schoolId LIMIT 1")
   suspend fun getTeacherById(schoolId: String, id: String): LocalTeacherEntity?
+
+  @Query("SELECT * FROM local_teachers WHERE id = :id LIMIT 1")
+  suspend fun getTeacherByIdAnySchool(id: String): LocalTeacherEntity?
 
   @Query("SELECT COUNT(*) FROM local_teachers WHERE schoolId = :schoolId AND isArchived = 0")
   fun observeActiveTeacherCount(schoolId: String): Flow<Int>
@@ -154,6 +358,32 @@ interface TeacherDao {
   // Teacher Assignments
   @Query("SELECT * FROM local_teacher_assignments WHERE schoolId = :schoolId ORDER BY createdAtEpochMs DESC")
   fun observeAssignments(schoolId: String): Flow<List<LocalTeacherAssignmentEntity>>
+
+  @Query(
+    """
+    SELECT * FROM local_teacher_assignments
+    WHERE schoolId = :schoolId AND teacherId = :teacherId AND academicYearId = :academicYearId
+    ORDER BY createdAtEpochMs ASC
+    """,
+  )
+  suspend fun getAssignmentsForTeacherInAcademicYear(
+    schoolId: String,
+    teacherId: String,
+    academicYearId: String,
+  ): List<LocalTeacherAssignmentEntity>
+
+  @Query(
+    """
+    SELECT * FROM local_teacher_assignments
+    WHERE schoolId = :schoolId AND teacherId = :teacherId AND academicYearId = :academicYearId
+    ORDER BY createdAtEpochMs ASC
+    """,
+  )
+  fun observeAssignmentsForTeacherInAcademicYear(
+    schoolId: String,
+    teacherId: String,
+    academicYearId: String,
+  ): Flow<List<LocalTeacherAssignmentEntity>>
 
   @Query("SELECT * FROM local_teacher_assignments WHERE id = :id AND schoolId = :schoolId LIMIT 1")
   suspend fun getAssignmentById(schoolId: String, id: String): LocalTeacherAssignmentEntity?
@@ -219,6 +449,18 @@ interface StudentDao {
 
   @Query("DELETE FROM local_students WHERE id = :id AND schoolId = :schoolId")
   suspend fun deleteStudent(schoolId: String, id: String): Int
+
+  @Query(
+    """
+    SELECT
+      (SELECT COUNT(*) FROM local_attendance_records WHERE schoolId = :schoolId AND studentId = :studentId) AS attendanceCount,
+      (SELECT COUNT(*) FROM local_student_grades WHERE schoolId = :schoolId AND studentId = :studentId) AS gradesCount,
+      (SELECT COUNT(*) FROM local_student_invoices WHERE schoolId = :schoolId AND studentId = :studentId) AS invoicesCount,
+      (SELECT COUNT(*) FROM local_financial_vouchers WHERE schoolId = :schoolId AND studentId = :studentId) AS vouchersCount,
+      (SELECT COUNT(*) FROM local_classroom_notes WHERE schoolId = :schoolId AND studentId = :studentId) AS classroomNotesCount
+    """,
+  )
+  suspend fun countDependenciesForStudent(schoolId: String, studentId: String): StudentDependencyCounts
 }
 
 @Dao

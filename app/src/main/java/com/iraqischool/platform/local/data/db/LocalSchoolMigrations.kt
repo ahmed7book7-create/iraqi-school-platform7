@@ -728,11 +728,61 @@ object LocalSchoolMigrations {
     }
   }
 
+  /**
+   * P3.2.1 migration: adds `local_staff_teacher_links` (0..1 <-> 0..1 explicit teacher identity link)
+   * and converts `index_local_staff_profiles_schoolId_roleName` from UNIQUE to non-unique so a school
+   * can host multiple `TEACHER` staff profiles.
+   *
+   * Safety guarantees:
+   * - ZERO `DROP TABLE` and ZERO rebuild of `local_staff_profiles`, preserving existing RESTRICT FKs
+   *   from `local_school_tasks` and `local_office_documents`.
+   * - ZERO data rewrite or speculative name-based matching: legacy `TEACHER` profiles stay unlinked
+   *   and fail closed until explicitly linked.
+   */
+  val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL(
+        """
+        CREATE TABLE IF NOT EXISTS `local_staff_teacher_links` (
+          `profileId` TEXT NOT NULL,
+          `schoolId` TEXT NOT NULL,
+          `teacherId` TEXT NOT NULL,
+          `linkedByProfileId` TEXT,
+          `linkedAtEpochMs` INTEGER NOT NULL,
+          PRIMARY KEY(`profileId`),
+          FOREIGN KEY(`profileId`) REFERENCES `local_staff_profiles`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+          FOREIGN KEY(`schoolId`) REFERENCES `local_schools`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+          FOREIGN KEY(`teacherId`) REFERENCES `local_teachers`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+          FOREIGN KEY(`linkedByProfileId`) REFERENCES `local_staff_profiles`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+        )
+        """.trimIndent(),
+      )
+      db.execSQL(
+        "CREATE INDEX IF NOT EXISTS `index_local_staff_teacher_links_schoolId` ON `local_staff_teacher_links` (`schoolId`)",
+      )
+      db.execSQL(
+        "CREATE UNIQUE INDEX IF NOT EXISTS `index_local_staff_teacher_links_teacherId` ON `local_staff_teacher_links` (`teacherId`)",
+      )
+      db.execSQL(
+        "CREATE INDEX IF NOT EXISTS `index_local_staff_teacher_links_schoolId_teacherId` ON `local_staff_teacher_links` (`schoolId`, `teacherId`)",
+      )
+      db.execSQL(
+        "CREATE INDEX IF NOT EXISTS `index_local_staff_teacher_links_linkedByProfileId` ON `local_staff_teacher_links` (`linkedByProfileId`)",
+      )
+
+      db.execSQL("DROP INDEX IF EXISTS `index_local_staff_profiles_schoolId_roleName`")
+      db.execSQL(
+        "CREATE INDEX IF NOT EXISTS `index_local_staff_profiles_schoolId_roleName` ON `local_staff_profiles` (`schoolId`, `roleName`)",
+      )
+    }
+  }
+
   val ALL_MIGRATIONS: Array<Migration> = arrayOf(
     MIGRATION_1_2,
     MIGRATION_2_3,
     MIGRATION_3_4,
     MIGRATION_4_5,
     MIGRATION_5_6,
+    MIGRATION_6_7,
   )
 }

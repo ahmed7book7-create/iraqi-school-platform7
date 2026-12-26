@@ -23,7 +23,8 @@ import com.iraqischool.platform.local.model.VoucherType
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.LocalAppContainer
-import com.iraqischool.platform.ui.FeedbackTone
+import com.iraqischool.platform.local.ui.launchSafeMutation
+import com.iraqischool.platform.local.ui.launchSafeObservation
 import com.iraqischool.platform.ui.UserFeedbackBanner
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +34,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class FinancialTab(val labelAr: String, val testTag: String) {
   REPORT("التقرير والأرصدة", "fin_tab_report"),
@@ -60,6 +61,7 @@ data class FinancialUiState(
   val vouchers: List<FinancialVoucherModel> = emptyList(),
   val report: FinancialReportSummary = FinancialReportSummary(),
   val deniedMessageAr: String? = null,
+  val isSaving: Boolean = false,
   val banner: UserFeedbackBanner? = null,
 ) {
   val canCreate: Boolean
@@ -111,13 +113,19 @@ class FinancialViewModel(
 
   private val _uiState = MutableStateFlow(FinancialUiState(todayIso = todayIsoProvider()))
   val uiState: StateFlow<FinancialUiState> = _uiState.asStateFlow()
+  private val mutationGuard = AtomicBoolean(false)
 
   init {
     observe()
   }
 
   private fun observe() {
-    viewModelScope.launch {
+    launchSafeObservation(
+      operation = "finance_observe",
+      onError = { err ->
+        _uiState.update { it.copy(isLoading = false, banner = UserFeedbackBanner(err.userMessageAr, err.tone)) }
+      },
+    ) {
       combine(
         foundationRepository.observePrimarySchool().filterNotNull(),
         sessionManager.sessionFlow,
@@ -179,7 +187,9 @@ class FinancialViewModel(
     nameAr: String,
     type: FinanceCategoryType,
     description: String,
-  ) = runMutation("تمت إضافة البند المالي بنجاح.") { s ->
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تمت إضافة البند المالي بنجاح.", onSuccess, onFailure) { s ->
     financialRepository.createCategory(s.schoolId, s.activeRole, s.activeProfileId, code, nameAr, type, description)
   }
 
@@ -191,7 +201,9 @@ class FinancialViewModel(
     dueDateIso: String,
     grossAmountIqd: Long,
     discountIqd: Long,
-  ) = runMutation("تم إصدار فاتورة القسط بنجاح.") { s ->
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم إصدار فاتورة القسط بنجاح.", onSuccess, onFailure) { s ->
     financialRepository.createInvoice(
       s.schoolId, s.activeRole, s.activeProfileId,
       academicYearId, studentId, categoryId, title, dueDateIso, grossAmountIqd, discountIqd,
@@ -205,7 +217,9 @@ class FinancialViewModel(
     transactionDateIso: String,
     partyName: String,
     referenceNote: String,
-  ) = runMutation("تم تسجيل الدفعة وإصدار سند قبض معتمد.") { s ->
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم تسجيل الدفعة وإصدار سند قبض معتمد.", onSuccess, onFailure) { s ->
     financialRepository.recordInvoicePayment(
       s.schoolId, s.activeRole, s.activeProfileId,
       invoiceId, amountIqd, paymentMethod, transactionDateIso, partyName, referenceNote,
@@ -221,27 +235,37 @@ class FinancialViewModel(
     paymentMethod: PaymentMethod,
     transactionDateIso: String,
     referenceNote: String,
-  ) = runMutation("تم اعتماد ${voucherType.labelAr} وترحيله إلى الدفتر.") { s ->
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم اعتماد ${voucherType.labelAr} وترحيله إلى الدفتر.", onSuccess, onFailure) { s ->
     financialRepository.createGeneralVoucher(
       s.schoolId, s.activeRole, s.activeProfileId,
       academicYearId, voucherType, categoryId, partyName, amountIqd, paymentMethod, transactionDateIso, referenceNote,
     )
   }
 
-  fun reverseVoucher(voucherId: String, reasonAr: String) =
-    runMutation("تم إنشاء القيد العكسي الموثق وتحديث الأرصدة.") { s ->
-      financialRepository.reverseVoucher(s.schoolId, s.activeRole, s.activeProfileId, voucherId, reasonAr)
-    }
+  fun reverseVoucher(
+    voucherId: String,
+    reasonAr: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم إنشاء القيد العكسي الموثق وتحديث الأرصدة.", onSuccess, onFailure) { s ->
+    financialRepository.reverseVoucher(s.schoolId, s.activeRole, s.activeProfileId, voucherId, reasonAr)
+  }
 
   fun attemptDeleteVoucher(voucherId: String) =
     runMutation("تمت العملية.") { s ->
       financialRepository.attemptDeleteVoucher(s.schoolId, s.activeRole, s.activeProfileId, voucherId)
     }
 
-  fun cancelInvoice(invoiceId: String, reasonAr: String) =
-    runMutation("تم إلغاء الفاتورة وتوثيق السبب.") { s ->
-      financialRepository.cancelInvoice(s.schoolId, s.activeRole, s.activeProfileId, invoiceId, reasonAr)
-    }
+  fun cancelInvoice(
+    invoiceId: String,
+    reasonAr: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم إلغاء الفاتورة وتوثيق السبب.", onSuccess, onFailure) { s ->
+    financialRepository.cancelInvoice(s.schoolId, s.activeRole, s.activeProfileId, invoiceId, reasonAr)
+  }
 
   fun setInvoiceArchived(invoiceId: String, archived: Boolean) =
     runMutation(if (archived) "تمت أرشفة الفاتورة." else "تمت استعادة الفاتورة.") { s ->
@@ -255,19 +279,22 @@ class FinancialViewModel(
 
   private fun <T> runMutation(
     successMsg: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
     block: suspend (FinancialUiState) -> LocalRepositoryResult<T>,
   ) {
     val snap = _uiState.value
     if (snap.schoolId.isBlank()) return
-    viewModelScope.launch {
-      val banner = when (val res = block(snap)) {
-        is LocalRepositoryResult.Success -> UserFeedbackBanner(successMsg, FeedbackTone.SUCCESS)
-        is LocalRepositoryResult.Denied -> UserFeedbackBanner(res.decision.reasonAr, FeedbackTone.ERROR)
-        is LocalRepositoryResult.ValidationError -> UserFeedbackBanner(res.messageAr, FeedbackTone.WARNING)
-        is LocalRepositoryResult.NotFound -> UserFeedbackBanner(res.messageAr, FeedbackTone.WARNING)
-        is LocalRepositoryResult.Failure -> UserFeedbackBanner(res.messageAr, FeedbackTone.ERROR)
-      }
-      _uiState.update { it.copy(banner = banner) }
+    launchSafeMutation(
+      operation = "finance_mutation",
+      inFlightGuard = mutationGuard,
+      successMessage = successMsg,
+      onSavingChanged = { saving -> _uiState.update { it.copy(isSaving = saving) } },
+      onBanner = { banner -> _uiState.update { it.copy(banner = banner) } },
+      onSuccess = { onSuccess() },
+      onFailure = onFailure,
+    ) {
+      block(snap)
     }
   }
 

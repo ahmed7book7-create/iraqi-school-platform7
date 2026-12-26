@@ -26,6 +26,8 @@ import com.iraqischool.platform.local.data.seed.P22AcademicDemoSeeder
 import com.iraqischool.platform.local.data.seed.P23AcademicRecordsDemoSeeder
 import com.iraqischool.platform.local.data.seed.P24CalendarTasksDemoSeeder
 import com.iraqischool.platform.local.data.seed.P25DemoSeeder
+import com.iraqischool.platform.local.data.seed.P32TeacherLinksDemoSeeder
+import com.iraqischool.platform.local.security.TeacherScopeResolver
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.education.EducationalToolsScreen
 import com.iraqischool.platform.local.ui.education.EducationalToolsViewModel
@@ -86,7 +88,13 @@ class P25ScreensUiTest {
       P23AcademicRecordsDemoSeeder(localDb.p23SeedDao()).ensureSeeded(s.schoolId)
       P24CalendarTasksDemoSeeder(localDb.p24SeedDao()).ensureSeeded(s.schoolId)
       P25DemoSeeder(localDb.p25SeedDao()).ensureSeeded(s.schoolId)
-      session.switchRole(role, s.defaultPrincipalProfileId, s.schoolId)
+      P32TeacherLinksDemoSeeder(localDb).ensureSeeded(s.schoolId)
+      val profileId = if (role == SchoolRole.TEACHER) {
+        P32TeacherLinksDemoSeeder.TEACHER_1_PROFILE_ID
+      } else {
+        s.defaultPrincipalProfileId
+      }
+      session.switchRole(role, profileId, s.schoolId)
     }
     return Triple(localDb, seeder, session)
   }
@@ -162,11 +170,12 @@ class P25ScreensUiTest {
   @Test
   fun `EducationalToolsScreen displays 3 approved tools for TEACHER`() {
     val (localDb, seeder, session) = prepare(SchoolRole.TEACHER)
+    val scopeResolver = TeacherScopeResolver(localDb.localSchoolDao(), localDb.teacherDao())
     val vm = EducationalToolsViewModel(
       foundationRepository = LocalSchoolFoundationRepository(localDb.localSchoolDao(), seeder),
-      schoolAdminRepository = SchoolAdminRepository(localDb.localSchoolDao(), localDb.schoolStructureDao(), localDb.teacherDao(), localDb.studentDao()),
-      studentRepository = StudentManagementRepository(localDb.localSchoolDao(), localDb.schoolStructureDao(), localDb.studentDao()),
-      toolsRepository = EducationalToolsRepository(localDb.localSchoolDao(), localDb.schoolStructureDao(), localDb.studentDao(), localDb.educationalToolsDao()),
+      schoolAdminRepository = SchoolAdminRepository(localDb.localSchoolDao(), localDb.schoolStructureDao(), localDb.teacherDao(), localDb.studentDao(), teacherScopeResolver = scopeResolver),
+      studentRepository = StudentManagementRepository(localDb.localSchoolDao(), localDb.schoolStructureDao(), localDb.studentDao(), teacherScopeResolver = scopeResolver),
+      toolsRepository = EducationalToolsRepository(localDb.localSchoolDao(), localDb.schoolStructureDao(), localDb.studentDao(), localDb.educationalToolsDao(), teacherScopeResolver = scopeResolver),
       sessionManager = session,
       todayIsoProvider = { "2026-12-21" },
     )

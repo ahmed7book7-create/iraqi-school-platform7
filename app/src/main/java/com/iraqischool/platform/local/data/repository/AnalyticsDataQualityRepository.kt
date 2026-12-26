@@ -58,6 +58,7 @@ import com.iraqischool.platform.local.security.LocalPermissionPolicy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import java.util.Locale
 
 /**
  * Live, zero-duplication Repository for Section 10 (`ANALYTICS_DATA_QUALITY`).
@@ -246,7 +247,7 @@ class AnalyticsDataQualityRepository(
         val overCap = activeSections.count { (sectionCounts[it.id] ?: 0) > it.capacity }
         val missingGuardianPhone = activeStudents.count { it.guardianPhone.isBlank() }
         val duplicateNames = activeStudents
-          .groupBy { "${it.sectionId}|${it.fullName.trim().lowercase()}" }
+          .groupBy { "${it.sectionId}|${it.fullName.trim().lowercase(Locale.ROOT)}" }
           .count { it.value.size > 1 }
         if (overCap > 0) {
           issues += DataQualityIssue(

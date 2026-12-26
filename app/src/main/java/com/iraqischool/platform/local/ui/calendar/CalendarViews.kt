@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -33,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -44,6 +47,12 @@ import com.iraqischool.platform.local.model.CalendarEventStatus
 import com.iraqischool.platform.local.model.RecurrenceRule
 import com.iraqischool.platform.local.security.CalendarTasksPermissionRules
 import com.iraqischool.platform.ui.components.RoleBadgePill
+import com.iraqischool.platform.ui.theme.AppBorderWidth
+import com.iraqischool.platform.ui.theme.AppComponentSizes
+import com.iraqischool.platform.ui.theme.AppRadii
+import com.iraqischool.platform.ui.theme.AppSpacing
+import com.iraqischool.platform.ui.theme.IraqiThemeTokens
+import java.util.Locale
 
 @Composable
 fun MonthCalendarGrid(
@@ -52,22 +61,38 @@ fun MonthCalendarGrid(
   items: List<CalendarDisplayItem>,
   onSelectDay: (String) -> Unit,
 ) {
-  val (monthStart, monthEnd) = CalendarDateUtils.monthRange(anchorDateIso)
-  val totalDays = CalendarDateUtils.daysInMonth(
-    monthStart.substring(0, 4).toInt(),
-    monthStart.substring(5, 7).toInt(),
-  )
-  val leadingBlanks = CalendarDateUtils.dayOfWeekSatFirst(monthStart)
+  val domain = IraqiThemeTokens.domainColors.dailyFollowup
+  val statusColors = IraqiThemeTokens.statusColors
+  val parsedAnchor = CalendarDateUtils.parseIsoDateOrNull(anchorDateIso)
+  val monthRange = CalendarDateUtils.monthRangeOrNull(anchorDateIso)
+  if (parsedAnchor == null || monthRange == null) {
+    Surface(
+      color = statusColors.errorContainer,
+      shape = RoundedCornerShape(AppRadii.medium),
+      modifier = Modifier.fillMaxWidth().testTag("calendar_month_grid_invalid_date"),
+    ) {
+      Text(
+        text = "صيغة التاريخ المحدد غير صالحة (YYYY-MM-DD).",
+        style = MaterialTheme.typography.bodySmall,
+        color = statusColors.onErrorContainer,
+        modifier = Modifier.padding(AppSpacing.md),
+      )
+    }
+    return
+  }
+  val (monthStart, monthEnd) = monthRange
+  val totalDays = CalendarDateUtils.daysInMonth(parsedAnchor.year, parsedAnchor.month)
+  val leadingBlanks = CalendarDateUtils.dayOfWeekSatFirstOrNull(monthStart) ?: return
   val itemsByDate = items.groupBy { it.displayDateIso }
   val totalCells = ((leadingBlanks + totalDays + 6) / 7) * 7
 
   Surface(
     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-    shape = MaterialTheme.shapes.large,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    shape = RoundedCornerShape(AppRadii.card),
+    border = BorderStroke(AppBorderWidth.hairline, MaterialTheme.colorScheme.outlineVariant),
     modifier = Modifier.fillMaxWidth().testTag("calendar_month_grid"),
   ) {
-    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier = Modifier.padding(AppSpacing.sm), verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
       Row(modifier = Modifier.fillMaxWidth()) {
         CalendarDateUtils.WEEKDAY_LABELS_SAT_FIRST.forEach { dayName ->
           Text(
@@ -86,25 +111,32 @@ fun MonthCalendarGrid(
             val cellIdx = row * 7 + col
             val dayNum = cellIdx - leadingBlanks + 1
             if (dayNum in 1..totalDays) {
-              val iso = "${monthStart.substring(0, 8)}%02d".format(dayNum)
+              val iso = CalendarDateUtils.formatIsoDate(parsedAnchor.year, parsedAnchor.month, dayNum)
               val dayItems = itemsByDate[iso].orEmpty()
               val isSelected = iso == anchorDateIso
               val isToday = iso == todayIso
               val hasExam = dayItems.any { it is CalendarDisplayItem.LinkedExamItem }
               val hasEvent = dayItems.any { it is CalendarDisplayItem.SchoolEventItem }
+              val dayDesc = buildString {
+                append(iso)
+                if (isToday) append(" اليوم")
+                if (hasEvent) append(" يحتوي أحداث")
+                if (hasExam) append(" يحتوي امتحان")
+              }
               Box(
                 modifier = Modifier
                   .weight(1f)
-                  .heightIn(min = 48.dp)
-                  .clip(MaterialTheme.shapes.small)
+                  .heightIn(min = AppComponentSizes.minTouchTarget)
+                  .clip(RoundedCornerShape(AppRadii.small))
                   .background(
                     when {
-                      isSelected -> MaterialTheme.colorScheme.primaryContainer
-                      isToday -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+                      isSelected -> domain.softContainer
+                      isToday -> statusColors.infoContainer.copy(alpha = 0.65f)
                       else -> MaterialTheme.colorScheme.surface
                     },
                   )
                   .clickable { onSelectDay(iso) }
+                  .semantics { contentDescription = dayDesc }
                   .padding(vertical = 4.dp),
                 contentAlignment = Alignment.Center,
               ) {
@@ -113,35 +145,38 @@ fun MonthCalendarGrid(
                     text = dayNum.toString(),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Normal,
-                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    color = if (isSelected) domain.text else MaterialTheme.colorScheme.onSurface,
                   )
                   if (hasEvent || hasExam) {
                     Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                       if (hasEvent) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(domain.text))
                       }
                       if (hasExam) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.tertiary))
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(statusColors.warning))
                       }
                     }
                   }
                 }
               }
             } else {
-              Box(modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+              Box(modifier = Modifier.weight(1f).heightIn(min = AppComponentSizes.minTouchTarget))
             }
           }
         }
       }
       if (monthEnd.isNotEmpty()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 4.dp)) {
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
-            Text("حدث مدرسي", style = MaterialTheme.typography.labelSmall)
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
+          modifier = Modifier.padding(top = AppSpacing.xs, start = AppSpacing.xs),
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(domain.text))
+            Text("حدث مدرسي", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
           }
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.tertiary))
-            Text("امتحان مرتبط (القسم 5)", style = MaterialTheme.typography.labelSmall)
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(statusColors.warning))
+            Text("امتحان مرتبط", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
           }
         }
       }
@@ -156,20 +191,41 @@ fun WeekCalendarStrip(
   items: List<CalendarDisplayItem>,
   onSelectDay: (String) -> Unit,
 ) {
-  val (weekStart, _) = CalendarDateUtils.weekRangeSatFirst(anchorDateIso)
+  val domain = IraqiThemeTokens.domainColors.dailyFollowup
+  val statusColors = IraqiThemeTokens.statusColors
+  val weekRange = CalendarDateUtils.weekRangeSatFirstOrNull(anchorDateIso)
+  if (weekRange == null) {
+    Surface(
+      color = statusColors.errorContainer,
+      shape = RoundedCornerShape(AppRadii.medium),
+      modifier = Modifier.fillMaxWidth().testTag("calendar_week_strip_invalid_date"),
+    ) {
+      Text(
+        text = "صيغة التاريخ المحدد غير صالحة (YYYY-MM-DD).",
+        style = MaterialTheme.typography.bodySmall,
+        color = statusColors.onErrorContainer,
+        modifier = Modifier.padding(AppSpacing.md),
+      )
+    }
+    return
+  }
+  val (weekStart, _) = weekRange
   val itemsByDate = items.groupBy { it.displayDateIso }
   Surface(
     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-    shape = MaterialTheme.shapes.large,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    shape = RoundedCornerShape(AppRadii.card),
+    border = BorderStroke(AppBorderWidth.hairline, MaterialTheme.colorScheme.outlineVariant),
     modifier = Modifier.fillMaxWidth().testTag("calendar_week_strip"),
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(8.dp),
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      modifier = Modifier.fillMaxWidth().padding(AppSpacing.sm),
+      horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
     ) {
       for (i in 0..6) {
-        val iso = CalendarDateUtils.addDays(weekStart, i.toLong())
+        val iso = CalendarDateUtils.addDaysOrNull(weekStart, i.toLong()) ?: continue
+        val dayLabel = CalendarDateUtils.parseIsoDateOrNull(iso)?.let {
+          String.format(Locale.US, "%02d", it.day)
+        } ?: "—"
         val isSelected = iso == anchorDateIso
         val isToday = iso == todayIso
         val count = itemsByDate[iso]?.size ?: 0
@@ -177,11 +233,11 @@ fun WeekCalendarStrip(
           modifier = Modifier
             .weight(1f)
             .heightIn(min = 56.dp)
-            .clip(MaterialTheme.shapes.medium)
+            .clip(RoundedCornerShape(AppRadii.medium))
             .background(
               when {
-                isSelected -> MaterialTheme.colorScheme.primaryContainer
-                isToday -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+                isSelected -> domain.softContainer
+                isToday -> statusColors.infoContainer.copy(alpha = 0.65f)
                 else -> MaterialTheme.colorScheme.surface
               },
             )
@@ -190,10 +246,24 @@ fun WeekCalendarStrip(
           horizontalAlignment = Alignment.CenterHorizontally,
           verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-          Text(CalendarDateUtils.WEEKDAY_LABELS_SAT_FIRST[i], style = MaterialTheme.typography.labelSmall)
-          Text(iso.substring(8, 10), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+          Text(
+            CalendarDateUtils.WEEKDAY_LABELS_SAT_FIRST[i],
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isSelected) domain.text else MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Text(
+            dayLabel,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (isSelected) domain.text else MaterialTheme.colorScheme.onSurface,
+          )
           if (count > 0) {
-            Text("$count", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            Text(
+              "$count",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.SemiBold,
+              color = domain.text,
+            )
           }
         }
       }
@@ -206,38 +276,72 @@ fun WeekCalendarStrip(
 fun CalendarEventCard(
   item: CalendarDisplayItem.SchoolEventItem,
   actorRole: SchoolRole,
+  isBusy: Boolean = false,
   onEdit: (CalendarEventModel) -> Unit,
   onToggleArchive: (CalendarEventModel, Boolean) -> Unit,
-  onDelete: (CalendarEventModel) -> Unit,
+  onDeleteRequest: (CalendarEventModel) -> Unit,
 ) {
+  val domain = IraqiThemeTokens.domainColors.dailyFollowup
   val evt = item.event
   val canEdit = CalendarTasksPermissionRules.canEditExistingEvent(actorRole, evt.eventType, evt.createdByRole)
   val canArchive = CalendarTasksPermissionRules.canArchiveEvent(actorRole)
   val canDelete = CalendarTasksPermissionRules.canDeleteEvent(actorRole)
 
   Surface(
-    color = if (evt.status == CalendarEventStatus.ARCHIVED) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerLowest,
-    shape = MaterialTheme.shapes.large,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    color = if (evt.status == CalendarEventStatus.ARCHIVED) {
+      MaterialTheme.colorScheme.surfaceContainerLow
+    } else {
+      MaterialTheme.colorScheme.surfaceContainerLowest
+    },
+    shape = RoundedCornerShape(AppRadii.card),
+    border = BorderStroke(AppBorderWidth.hairline, MaterialTheme.colorScheme.outlineVariant),
     modifier = Modifier.fillMaxWidth().testTag("calendar_event_card_${evt.id}"),
   ) {
-    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Icons.Outlined.Event, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-        Text(evt.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+    Column(modifier = Modifier.padding(AppSpacing.md), verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+        Icon(
+          imageVector = Icons.Outlined.Event,
+          contentDescription = null,
+          tint = domain.text,
+          modifier = Modifier.size(AppComponentSizes.iconMd),
+        )
+        Text(
+          text = evt.title,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.weight(1f),
+        )
         if (item.isRecurringInstance || evt.recurrenceRule != RecurrenceRule.NONE) {
-          Icon(Icons.Outlined.Repeat, contentDescription = "حدث متكرر", tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+          Icon(
+            imageVector = Icons.Outlined.Repeat,
+            contentDescription = "حدث متكرر",
+            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(AppComponentSizes.iconSm),
+          )
         }
         if (evt.reminderMinutesBefore != null && !evt.reminderDismissed) {
-          Icon(Icons.Outlined.NotificationsActive, contentDescription = "تذكير مفعّل", tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
+          Icon(
+            imageVector = Icons.Outlined.NotificationsActive,
+            contentDescription = "تذكير مفعّل",
+            tint = IraqiThemeTokens.statusColors.warning,
+            modifier = Modifier.size(AppComponentSizes.iconSm),
+          )
         }
       }
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        RoleBadgePill(evt.eventType.labelAr)
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs), verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+        RoleBadgePill(evt.eventType.labelAr, containerColor = domain.softContainer, contentColor = domain.text)
         RoleBadgePill(
           label = evt.status.labelAr,
-          containerColor = if (evt.status == CalendarEventStatus.ARCHIVED) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.primaryContainer,
-          contentColor = if (evt.status == CalendarEventStatus.ARCHIVED) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimaryContainer,
+          containerColor = if (evt.status == CalendarEventStatus.ARCHIVED) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+          } else {
+            IraqiThemeTokens.statusColors.successContainer
+          },
+          contentColor = if (evt.status == CalendarEventStatus.ARCHIVED) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+          } else {
+            IraqiThemeTokens.statusColors.onSuccessContainer
+          },
         )
         if (evt.gradeLevelName != null) {
           RoleBadgePill(
@@ -248,32 +352,48 @@ fun CalendarEventCard(
         }
       }
       val timeLabel = if (evt.isAllDay) "طوال اليوم" else "${evt.startTimeHm ?: ""} – ${evt.endTimeHm ?: ""}"
-      Text("${item.displayDateIso} • $timeLabel${evt.location.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text(
+        "${item.displayDateIso} • $timeLabel${evt.location.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
       if (evt.description.isNotBlank()) {
         Text(evt.description, style = MaterialTheme.typography.bodySmall)
       }
       if (evt.recurrenceRule != RecurrenceRule.NONE) {
-        Text("التكرار: ${evt.recurrenceRule.labelAr}${evt.recurrenceEndDateIso?.let { " حتى $it" } ?: ""}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+        Text(
+          "التكرار: ${evt.recurrenceRule.labelAr}${evt.recurrenceEndDateIso?.let { " حتى $it" } ?: ""}",
+          style = MaterialTheme.typography.labelSmall,
+          color = domain.text,
+        )
       }
       if (canEdit || canArchive || canDelete) {
         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
           if (canEdit) {
-            IconButton(onClick = { onEdit(evt) }, modifier = Modifier.testTag("edit_event_${evt.id}")) {
-              Icon(Icons.Outlined.Edit, contentDescription = "تعديل الحدث")
+            IconButton(onClick = { onEdit(evt) }, enabled = !isBusy, modifier = Modifier.testTag("edit_event_${evt.id}")) {
+              Icon(Icons.Outlined.Edit, contentDescription = "تعديل الحدث ${evt.title}")
             }
           }
           if (canArchive) {
             val archiving = evt.status == CalendarEventStatus.ACTIVE
-            IconButton(onClick = { onToggleArchive(evt, archiving) }, modifier = Modifier.testTag("archive_event_${evt.id}")) {
+            IconButton(onClick = { onToggleArchive(evt, archiving) }, enabled = !isBusy, modifier = Modifier.testTag("archive_event_${evt.id}")) {
               Icon(
                 if (archiving) Icons.Outlined.Archive else Icons.Outlined.Unarchive,
-                contentDescription = if (archiving) "أرشفة الحدث" else "استعادة الحدث",
+                contentDescription = if (archiving) "أرشفة الحدث ${evt.title}" else "استعادة الحدث ${evt.title}",
               )
             }
           }
           if (canDelete) {
-            IconButton(onClick = { onDelete(evt) }, modifier = Modifier.testTag("delete_event_${evt.id}")) {
-              Icon(Icons.Outlined.DeleteOutline, contentDescription = "حذف الحدث", tint = MaterialTheme.colorScheme.error)
+            IconButton(onClick = { onDeleteRequest(evt) }, enabled = !isBusy, modifier = Modifier.testTag("delete_event_${evt.id}")) {
+              Icon(
+                Icons.Outlined.DeleteOutline,
+                contentDescription = if (evt.recurrenceRule != RecurrenceRule.NONE) {
+                  "حذف سلسلة الحدث المتكرر ${evt.title}"
+                } else {
+                  "حذف الحدث ${evt.title}"
+                },
+                tint = MaterialTheme.colorScheme.error,
+              )
             }
           }
         }
@@ -285,24 +405,37 @@ fun CalendarEventCard(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LinkedExamCalendarCard(exam: CalendarDisplayItem.LinkedExamItem) {
+  val statusColors = IraqiThemeTokens.statusColors
   Surface(
-    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.38f),
-    shape = MaterialTheme.shapes.large,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)),
+    color = statusColors.warningContainer.copy(alpha = 0.45f),
+    shape = RoundedCornerShape(AppRadii.card),
+    border = BorderStroke(AppBorderWidth.hairline, statusColors.warning.copy(alpha = 0.5f)),
     modifier = Modifier.fillMaxWidth().testTag("linked_exam_card_${exam.examId}"),
   ) {
-    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Icons.Outlined.School, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(20.dp))
-        Text(exam.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+    Column(modifier = Modifier.padding(AppSpacing.md), verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+        Icon(
+          imageVector = Icons.Outlined.School,
+          contentDescription = null,
+          tint = statusColors.onWarningContainer,
+          modifier = Modifier.size(AppComponentSizes.iconMd),
+        )
+        Text(
+          text = exam.title,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.weight(1f),
+        )
       }
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        RoleBadgePill("امتحان مرتبط • القسم 5", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs), verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+        RoleBadgePill("امتحان مرتبط", statusColors.warningContainer, statusColors.onWarningContainer)
         RoleBadgePill(exam.examType.labelAr)
         RoleBadgePill(exam.workflowStatus.labelAr)
       }
+      val maxScoreLabel = if (exam.maxScore.isFinite()) exam.maxScore.toInt().toString() else "—"
       Text(
-        "${exam.displayDateIso} • ${exam.subjectName} • ${exam.gradeLevelName} (${exam.sectionName}) • من ${exam.maxScore.toInt()}",
+        "${exam.displayDateIso} • ${exam.subjectName} • ${exam.gradeLevelName} (${exam.sectionName}) • من $maxScoreLabel",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )

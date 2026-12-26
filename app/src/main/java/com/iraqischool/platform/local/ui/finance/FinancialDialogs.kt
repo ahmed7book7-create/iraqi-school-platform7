@@ -3,11 +3,10 @@ package com.iraqischool.platform.local.ui.finance
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import com.iraqischool.platform.local.ui.SafeAlertDialogFrame
+import com.iraqischool.platform.local.ui.UnifiedArabicDateField
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -16,7 +15,6 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,12 +26,14 @@ import androidx.compose.ui.unit.dp
 import com.iraqischool.platform.local.data.repository.BillingStudentOption
 import com.iraqischool.platform.local.model.FinanceCategoryModel
 import com.iraqischool.platform.local.model.FinanceCategoryType
-import com.iraqischool.platform.local.model.FinancialVoucherModel
 import com.iraqischool.platform.local.model.IqdMoneyUtils
 import com.iraqischool.platform.local.model.LocalAcademicYear
 import com.iraqischool.platform.local.model.PaymentMethod
 import com.iraqischool.platform.local.model.StudentInvoiceModel
 import com.iraqischool.platform.local.model.VoucherType
+import com.iraqischool.platform.local.ui.SafeDialogCancelButton
+import com.iraqischool.platform.local.ui.SafeDialogErrorBanner
+import com.iraqischool.platform.local.ui.SafeDialogSaveButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,17 +44,19 @@ fun <T> FinDropdownField(
   itemLabel: (T) -> String,
   onSelect: (T) -> Unit,
   modifier: Modifier = Modifier,
+  enabled: Boolean = true,
 ) {
   var expanded by remember { mutableStateOf(false) }
   ExposedDropdownMenuBox(
-    expanded = expanded,
-    onExpandedChange = { expanded = !expanded },
+    expanded = expanded && enabled,
+    onExpandedChange = { if (enabled) expanded = !expanded },
     modifier = modifier.fillMaxWidth(),
   ) {
     OutlinedTextField(
       value = selectedLabel,
       onValueChange = {},
       readOnly = true,
+      enabled = enabled,
       singleLine = true,
       label = { Text(label) },
       trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
@@ -62,7 +64,7 @@ fun <T> FinDropdownField(
         .fillMaxWidth()
         .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
     )
-    ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+    ExposedDropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
       items.forEach { item ->
         DropdownMenuItem(
           text = { Text(itemLabel(item)) },
@@ -80,6 +82,8 @@ fun <T> FinDropdownField(
 fun CreateCategoryDialog(
   onDismiss: () -> Unit,
   onConfirm: (code: String, nameAr: String, type: FinanceCategoryType, description: String) -> Unit,
+  isSaving: Boolean = false,
+  externalErrorAr: String? = null,
 ) {
   var code by remember { mutableStateOf("") }
   var nameAr by remember { mutableStateOf("") }
@@ -87,17 +91,19 @@ fun CreateCategoryDialog(
   var desc by remember { mutableStateOf("") }
   var errorText by remember { mutableStateOf<String?>(null) }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
+  SafeAlertDialogFrame(
+    onDismissRequest = { if (!isSaving) onDismiss() },
     title = { Text("إضافة بند مالي جديد") },
     text = {
       Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        SafeDialogErrorBanner(errorText ?: externalErrorAr)
         OutlinedTextField(
           value = code,
           onValueChange = { code = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("رمز البند (مثال: EXP-03)") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("fin_cat_code_input"),
@@ -105,6 +111,7 @@ fun CreateCategoryDialog(
         OutlinedTextField(
           value = nameAr,
           onValueChange = { nameAr = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("اسم البند بالعربية") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("fin_cat_name_input"),
@@ -114,30 +121,34 @@ fun CreateCategoryDialog(
           selectedLabel = type.labelAr,
           items = FinanceCategoryType.entries,
           itemLabel = { it.labelAr },
-          onSelect = { type = it },
+          onSelect = { type = it; errorText = null },
+          enabled = !isSaving,
         )
         OutlinedTextField(
           value = desc,
-          onValueChange = { desc = it },
+          onValueChange = { desc = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("وصف مختصر") },
           modifier = Modifier.fillMaxWidth(),
         )
-        errorText?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
       }
     },
     confirmButton = {
-      Button(
+      SafeDialogSaveButton(
+        label = "حفظ البند",
+        isSaving = isSaving,
         onClick = {
           if (code.trim().length < 2 || nameAr.trim().length < 2) {
             errorText = "أدخل رمزاً واسماً واضحين للبند المالي."
           } else {
+            errorText = null
             onConfirm(code, nameAr, type, desc)
           }
         },
-        modifier = Modifier.height(48.dp).testTag("fin_cat_save_button"),
-      ) { Text("حفظ البند") }
+        modifier = Modifier.testTag("fin_cat_save_button"),
+      )
     },
-    dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("إلغاء") } },
+    dismissButton = { SafeDialogCancelButton(isSaving = isSaving, onDismiss = onDismiss) },
   )
 }
 
@@ -157,6 +168,8 @@ fun CreateInvoiceDialog(
     grossIqd: Long,
     discountIqd: Long,
   ) -> Unit,
+  isSaving: Boolean = false,
+  externalErrorAr: String? = null,
 ) {
   val feeCategories = remember(categories) { categories.filter { it.categoryType == FinanceCategoryType.TUITION_FEE && !it.isArchived } }
   var yearId by remember { mutableStateOf(academicYears.firstOrNull { it.isCurrent }?.id ?: academicYears.firstOrNull()?.id.orEmpty()) }
@@ -168,52 +181,58 @@ fun CreateInvoiceDialog(
   var discountText by remember { mutableStateOf("0") }
   var errorText by remember { mutableStateOf<String?>(null) }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
+  SafeAlertDialogFrame(
+    onDismissRequest = { if (!isSaving) onDismiss() },
     title = { Text("إصدار فاتورة قسط دراسي") },
     text = {
       Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        SafeDialogErrorBanner(errorText ?: externalErrorAr)
         FinDropdownField(
           label = "العام الدراسي",
           selectedLabel = academicYears.firstOrNull { it.id == yearId }?.label ?: "اختر العام",
           items = academicYears,
           itemLabel = { it.label },
-          onSelect = { yearId = it.id },
+          onSelect = { yearId = it.id; errorText = null },
+          enabled = !isSaving,
         )
         FinDropdownField(
           label = "الطالب",
           selectedLabel = students.firstOrNull { it.id == studentId }?.fullName ?: "اختر الطالب",
           items = students,
           itemLabel = { "${it.fullName} (${it.studentCode})" },
-          onSelect = { studentId = it.id },
+          onSelect = { studentId = it.id; errorText = null },
+          enabled = !isSaving,
         )
         FinDropdownField(
           label = "بند الرسوم والأقساط",
           selectedLabel = feeCategories.firstOrNull { it.id == categoryId }?.nameAr ?: "لا توجد بنود أقساط",
           items = feeCategories,
           itemLabel = { it.nameAr },
-          onSelect = { categoryId = it.id },
+          onSelect = { categoryId = it.id; errorText = null },
+          enabled = !isSaving,
         )
         OutlinedTextField(
           value = title,
           onValueChange = { title = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("عنوان الفاتورة / القسط") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("fin_inv_title_input"),
         )
-        OutlinedTextField(
+        UnifiedArabicDateField(
           value = dueDateIso,
-          onValueChange = { dueDateIso = it },
-          label = { Text("تاريخ الاستحقاق (YYYY-MM-DD)") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
+          onValueChange = { dueDateIso = it; errorText = null },
+          enabled = !isSaving,
+          label = "تاريخ الاستحقاق",
+          fieldTestTag = "fin_inv_due_date_input",
         )
         OutlinedTextField(
           value = grossText,
           onValueChange = { grossText = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("المبلغ الإجمالي (د.ع صحيح)") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("fin_inv_amount_input"),
@@ -221,15 +240,17 @@ fun CreateInvoiceDialog(
         OutlinedTextField(
           value = discountText,
           onValueChange = { discountText = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("الخصم (د.ع صحيح)") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
-        errorText?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
       }
     },
     confirmButton = {
-      Button(
+      SafeDialogSaveButton(
+        label = "إصدار الفاتورة",
+        isSaving = isSaving,
         onClick = {
           val gross = IqdMoneyUtils.parsePositiveIqd(grossText)
           val disc = IqdMoneyUtils.parseNonNegativeIqd(discountText)
@@ -239,13 +260,16 @@ fun CreateInvoiceDialog(
             gross == null -> errorText = "المبلغ يجب أن يكون عدداً صحيحاً موجباً بالدينار العراقي."
             disc == null || !IqdMoneyUtils.isValidDiscount(gross, disc) ->
               errorText = "الخصم غير صالح أو يتجاوز المبلغ الإجمالي."
-            else -> onConfirm(yearId, studentId, categoryId, title, dueDateIso, gross, disc)
+            else -> {
+              errorText = null
+              onConfirm(yearId, studentId, categoryId, title, dueDateIso, gross, disc)
+            }
           }
         },
-        modifier = Modifier.height(48.dp).testTag("fin_inv_save_button"),
-      ) { Text("إصدار الفاتورة") }
+        modifier = Modifier.testTag("fin_inv_save_button"),
+      )
     },
-    dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("إلغاء") } },
+    dismissButton = { SafeDialogCancelButton(isSaving = isSaving, onDismiss = onDismiss) },
   )
 }
 
@@ -255,22 +279,25 @@ fun RecordPaymentDialog(
   defaultDateIso: String,
   onDismiss: () -> Unit,
   onConfirm: (amountIqd: Long, method: PaymentMethod, dateIso: String, partyName: String, note: String) -> Unit,
+  isSaving: Boolean = false,
+  externalErrorAr: String? = null,
 ) {
-  var amountText by remember { mutableStateOf(invoice.remainingIqd.toString()) }
-  var method by remember { mutableStateOf(PaymentMethod.CASH) }
-  var dateIso by remember { mutableStateOf(defaultDateIso) }
-  var partyName by remember { mutableStateOf("ولي أمر ${invoice.studentName}") }
-  var note by remember { mutableStateOf("") }
-  var errorText by remember { mutableStateOf<String?>(null) }
+  var amountText by remember(invoice.id) { mutableStateOf(invoice.remainingIqd.toString()) }
+  var method by remember(invoice.id) { mutableStateOf(PaymentMethod.CASH) }
+  var dateIso by remember(invoice.id) { mutableStateOf(defaultDateIso) }
+  var partyName by remember(invoice.id) { mutableStateOf("ولي أمر ${invoice.studentName}") }
+  var note by remember(invoice.id) { mutableStateOf("") }
+  var errorText by remember(invoice.id) { mutableStateOf<String?>(null) }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
+  SafeAlertDialogFrame(
+    onDismissRequest = { if (!isSaving) onDismiss() },
     title = { Text("تسجيل دفعة — ${invoice.invoiceNumber}") },
     text = {
       Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        SafeDialogErrorBanner(errorText ?: externalErrorAr)
         Text(
           "الطالب: ${invoice.studentName}\nالمتبقي حالياً: ${IqdMoneyUtils.formatIqd(invoice.remainingIqd)}",
           style = MaterialTheme.typography.bodySmall,
@@ -279,6 +306,7 @@ fun RecordPaymentDialog(
         OutlinedTextField(
           value = amountText,
           onValueChange = { amountText = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("مبلغ الدفعة (د.ع صحيح)") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("fin_pay_amount_input"),
@@ -288,45 +316,52 @@ fun RecordPaymentDialog(
           selectedLabel = method.labelAr,
           items = PaymentMethod.entries,
           itemLabel = { it.labelAr },
-          onSelect = { method = it },
+          onSelect = { method = it; errorText = null },
+          enabled = !isSaving,
         )
-        OutlinedTextField(
+        UnifiedArabicDateField(
           value = dateIso,
-          onValueChange = { dateIso = it },
-          label = { Text("تاريخ السند (YYYY-MM-DD)") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
+          onValueChange = { dateIso = it; errorText = null },
+          enabled = !isSaving,
+          label = "تاريخ السند",
+          fieldTestTag = "fin_pay_date_input",
         )
         OutlinedTextField(
           value = partyName,
-          onValueChange = { partyName = it },
+          onValueChange = { partyName = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("الدافع / ولي الأمر") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
           value = note,
-          onValueChange = { note = it },
+          onValueChange = { note = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("ملاحظة مرجعية") },
           modifier = Modifier.fillMaxWidth(),
         )
-        errorText?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
       }
     },
     confirmButton = {
-      Button(
+      SafeDialogSaveButton(
+        label = "ترحيل سند القبض",
+        isSaving = isSaving,
         onClick = {
           val amount = IqdMoneyUtils.parsePositiveIqd(amountText)
           when {
             amount == null -> errorText = "أدخل مبلغاً صحيحاً موجباً بالدينار العراقي."
             amount > invoice.remainingIqd -> errorText = "المبلغ يتجاوز الرصيد المتبقي (${IqdMoneyUtils.formatIqd(invoice.remainingIqd)})."
-            else -> onConfirm(amount, method, dateIso, partyName, note)
+            else -> {
+              errorText = null
+              onConfirm(amount, method, dateIso, partyName, note)
+            }
           }
         },
-        modifier = Modifier.height(48.dp).testTag("fin_pay_save_button"),
-      ) { Text("ترحيل سند القبض") }
+        modifier = Modifier.testTag("fin_pay_save_button"),
+      )
     },
-    dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("إلغاء") } },
+    dismissButton = { SafeDialogCancelButton(isSaving = isSaving, onDismiss = onDismiss) },
   )
 }
 
@@ -346,6 +381,8 @@ fun CreateGeneralVoucherDialog(
     dateIso: String,
     note: String,
   ) -> Unit,
+  isSaving: Boolean = false,
+  externalErrorAr: String? = null,
 ) {
   var yearId by remember { mutableStateOf(academicYears.firstOrNull { it.isCurrent }?.id ?: academicYears.firstOrNull()?.id.orEmpty()) }
   var vType by remember { mutableStateOf(VoucherType.PAYMENT) }
@@ -363,38 +400,43 @@ fun CreateGeneralVoucherDialog(
   var note by remember { mutableStateOf("") }
   var errorText by remember { mutableStateOf<String?>(null) }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
+  SafeAlertDialogFrame(
+    onDismissRequest = { if (!isSaving) onDismiss() },
     title = { Text("سند مالي جديد (قبض / صرف)") },
     text = {
       Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        SafeDialogErrorBanner(errorText ?: externalErrorAr)
         FinDropdownField(
           label = "نوع السند",
           selectedLabel = vType.labelAr,
           items = listOf(VoucherType.RECEIPT, VoucherType.PAYMENT),
           itemLabel = { it.labelAr },
-          onSelect = { vType = it },
+          onSelect = { vType = it; errorText = null },
+          enabled = !isSaving,
         )
         FinDropdownField(
           label = "العام الدراسي",
           selectedLabel = academicYears.firstOrNull { it.id == yearId }?.label ?: "اختر العام",
           items = academicYears,
           itemLabel = { it.label },
-          onSelect = { yearId = it.id },
+          onSelect = { yearId = it.id; errorText = null },
+          enabled = !isSaving,
         )
         FinDropdownField(
           label = "البند المالي",
           selectedLabel = validCats.firstOrNull { it.id == categoryId }?.nameAr ?: "لا يوجد بند متوافق",
           items = validCats,
           itemLabel = { it.nameAr },
-          onSelect = { categoryId = it.id },
+          onSelect = { categoryId = it.id; errorText = null },
+          enabled = !isSaving,
         )
         OutlinedTextField(
           value = partyName,
           onValueChange = { partyName = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("الجهة / المستلم أو الدافع") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("fin_vch_party_input"),
@@ -402,6 +444,7 @@ fun CreateGeneralVoucherDialog(
         OutlinedTextField(
           value = amountText,
           onValueChange = { amountText = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("المبلغ (د.ع صحيح)") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("fin_vch_amount_input"),
@@ -411,39 +454,45 @@ fun CreateGeneralVoucherDialog(
           selectedLabel = method.labelAr,
           items = PaymentMethod.entries,
           itemLabel = { it.labelAr },
-          onSelect = { method = it },
+          onSelect = { method = it; errorText = null },
+          enabled = !isSaving,
         )
-        OutlinedTextField(
+        UnifiedArabicDateField(
           value = dateIso,
-          onValueChange = { dateIso = it },
-          label = { Text("التاريخ (YYYY-MM-DD)") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
+          onValueChange = { dateIso = it; errorText = null },
+          enabled = !isSaving,
+          label = "التاريخ",
+          fieldTestTag = "fin_vch_date_input",
         )
         OutlinedTextField(
           value = note,
-          onValueChange = { note = it },
+          onValueChange = { note = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("البيان / الملاحظة") },
           modifier = Modifier.fillMaxWidth(),
         )
-        errorText?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
       }
     },
     confirmButton = {
-      Button(
+      SafeDialogSaveButton(
+        label = "ترحيل السند",
+        isSaving = isSaving,
         onClick = {
           val amount = IqdMoneyUtils.parsePositiveIqd(amountText)
           when {
             yearId.isBlank() || categoryId.isBlank() || partyName.trim().length < 2 ->
               errorText = "أكمل العام والبند واسم الجهة."
             amount == null -> errorText = "أدخل مبلغاً صحيحاً موجباً بالدينار العراقي."
-            else -> onConfirm(yearId, vType, categoryId, partyName, amount, method, dateIso, note)
+            else -> {
+              errorText = null
+              onConfirm(yearId, vType, categoryId, partyName, amount, method, dateIso, note)
+            }
           }
         },
-        modifier = Modifier.height(48.dp).testTag("fin_vch_save_button"),
-      ) { Text("ترحيل السند") }
+        modifier = Modifier.testTag("fin_vch_save_button"),
+      )
     },
-    dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("إلغاء") } },
+    dismissButton = { SafeDialogCancelButton(isSaving = isSaving, onDismiss = onDismiss) },
   )
 }
 
@@ -454,34 +503,43 @@ fun ReasonConfirmDialog(
   confirmLabel: String,
   onDismiss: () -> Unit,
   onConfirm: (reason: String) -> Unit,
+  isSaving: Boolean = false,
+  externalErrorAr: String? = null,
 ) {
-  var reason by remember { mutableStateOf("") }
-  var errorText by remember { mutableStateOf<String?>(null) }
+  var reason by remember(title) { mutableStateOf("") }
+  var errorText by remember(title) { mutableStateOf<String?>(null) }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
+  SafeAlertDialogFrame(
+    onDismissRequest = { if (!isSaving) onDismiss() },
     title = { Text(title) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SafeDialogErrorBanner(errorText ?: externalErrorAr)
         Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
           value = reason,
           onValueChange = { reason = it; errorText = null },
+          enabled = !isSaving,
           label = { Text("السبب الموثق (5 أحرف على الأقل)") },
           modifier = Modifier.fillMaxWidth().testTag("fin_reason_input"),
         )
-        errorText?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
       }
     },
     confirmButton = {
-      Button(
+      SafeDialogSaveButton(
+        label = confirmLabel,
+        isSaving = isSaving,
         onClick = {
-          if (reason.trim().length < 5) errorText = "يجب كتابة سبب واضح لا يقل عن 5 أحرف."
-          else onConfirm(reason.trim())
+          if (reason.trim().length < 5) {
+            errorText = "يجب كتابة سبب واضح لا يقل عن 5 أحرف."
+          } else {
+            errorText = null
+            onConfirm(reason.trim())
+          }
         },
-        modifier = Modifier.height(48.dp).testTag("fin_reason_confirm_button"),
-      ) { Text(confirmLabel) }
+        modifier = Modifier.testTag("fin_reason_confirm_button"),
+      )
     },
-    dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("إلغاء") } },
+    dismissButton = { SafeDialogCancelButton(isSaving = isSaving, onDismiss = onDismiss) },
   )
 }

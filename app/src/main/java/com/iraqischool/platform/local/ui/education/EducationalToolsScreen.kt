@@ -24,9 +24,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -57,12 +59,18 @@ import com.iraqischool.platform.local.model.LessonPlanModel
 import com.iraqischool.platform.local.model.LessonPlanStatus
 import com.iraqischool.platform.local.model.QuestionDifficulty
 import com.iraqischool.platform.local.session.LocalSessionManager
+import com.iraqischool.platform.local.ui.ConfirmDeleteDialog
+import com.iraqischool.platform.local.ui.DeleteWarningTone
 import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
 import com.iraqischool.platform.ui.arabicLabel
+import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
+import com.iraqischool.platform.ui.components.GamifiedEmptyState
 import com.iraqischool.platform.ui.components.PlatformTopBar
 import com.iraqischool.platform.ui.components.RoleBadgePill
 import com.iraqischool.platform.ui.components.SecurityNoticeCard
+import com.iraqischool.platform.ui.components.StandardLoadingState
+import com.iraqischool.platform.ui.theme.IraqiThemeTokens
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,6 +83,66 @@ fun EducationalToolsScreen(
   var showCreatePlan by remember { mutableStateOf(false) }
   var showCreateQuestion by remember { mutableStateOf(false) }
   var showCreateNote by remember { mutableStateOf(false) }
+  var dialogErrorAr by remember { mutableStateOf<String?>(null) }
+  var pendingDelete by remember { mutableStateOf<EduPendingDelete?>(null) }
+  var deleteErrorAr by remember { mutableStateOf<String?>(null) }
+  val domain = IraqiThemeTokens.domainColors.academicSchool
+
+  pendingDelete?.let { target ->
+    val (title, typeLabel, recordName, warning, confirmTag) = when (target) {
+      is EduPendingDelete.LessonPlan -> EduDeleteMeta(
+        title = "تأكيد حذف خطة الدرس",
+        typeLabel = "خطة درس",
+        recordName = "${target.plan.title} (${target.plan.subjectNameAr})",
+        warning = "ستُحذف خطة الدرس ومحتواها نهائياً ولا يمكن التراجع عن هذا الإجراء.",
+        confirmTag = "edu_confirm_delete_plan_button",
+      )
+      is EduPendingDelete.Question -> EduDeleteMeta(
+        title = "تأكيد حذف السؤال",
+        typeLabel = "سؤال في بنك الأسئلة",
+        recordName = target.question.questionText.take(80),
+        warning = "سيُحذف السؤال وإجابته النموذجية من بنك الأسئلة نهائياً ولا يمكن التراجع.",
+        confirmTag = "edu_confirm_delete_question_button",
+      )
+      is EduPendingDelete.ClassroomNote -> EduDeleteMeta(
+        title = "تأكيد حذف الملاحظة الصفية",
+        typeLabel = "ملاحظة تقييم صفي",
+        recordName = "${target.note.studentName} — ${target.note.category.labelAr} (${target.note.noteDateIso})",
+        warning = "ستُحذف ملاحظة التقييم الصفي نهائياً ولا يمكن التراجع عن هذا الإجراء.",
+        confirmTag = "edu_confirm_delete_note_button",
+      )
+    }
+    ConfirmDeleteDialog(
+      title = title,
+      recordTypeLabel = typeLabel,
+      recordName = recordName,
+      warningMessage = warning,
+      isDeleting = state.isSaving,
+      errorMessage = deleteErrorAr,
+      warningTone = DeleteWarningTone.STANDARD,
+      dialogTestTag = "edu_delete_dialog",
+      confirmButtonTestTag = confirmTag,
+      cancelButtonTestTag = "edu_cancel_delete_button",
+      errorTestTag = "edu_delete_error",
+      onDismiss = {
+        pendingDelete = null
+        deleteErrorAr = null
+      },
+      onConfirm = {
+        deleteErrorAr = null
+        val onOk = {
+          pendingDelete = null
+          deleteErrorAr = null
+        }
+        val onErr: (String) -> Unit = { err -> deleteErrorAr = err }
+        when (target) {
+          is EduPendingDelete.LessonPlan -> viewModel.deleteLessonPlan(target.plan.id, onSuccess = onOk, onFailure = onErr)
+          is EduPendingDelete.Question -> viewModel.deleteQuestion(target.question.id, onSuccess = onOk, onFailure = onErr)
+          is EduPendingDelete.ClassroomNote -> viewModel.deleteClassroomNote(target.note.id, onSuccess = onOk, onFailure = onErr)
+        }
+      },
+    )
+  }
 
   if (showCreatePlan) {
     CreateLessonPlanDialog(
@@ -83,10 +151,35 @@ fun EducationalToolsScreen(
       gradeLevels = state.gradeLevels,
       sections = state.sections,
       subjects = state.subjects,
-      onDismiss = { showCreatePlan = false },
+      isSaving = state.isSaving,
+      externalErrorAr = dialogErrorAr,
+      onDismiss = {
+        if (!state.isSaving) {
+          showCreatePlan = false
+          dialogErrorAr = null
+        }
+      },
       onConfirm = { yearId, gradeId, subjectId, sectionId, title, unit, dateIso, dur, obj, act, hw, status ->
-        showCreatePlan = false
-        viewModel.createLessonPlan(yearId, gradeId, subjectId, sectionId, title, unit, dateIso, dur, obj, act, hw, status)
+        dialogErrorAr = null
+        viewModel.createLessonPlan(
+          yearId,
+          gradeId,
+          subjectId,
+          sectionId,
+          title,
+          unit,
+          dateIso,
+          dur,
+          obj,
+          act,
+          hw,
+          status,
+          onSuccess = {
+            showCreatePlan = false
+            dialogErrorAr = null
+          },
+          onFailure = { err -> dialogErrorAr = err },
+        )
       },
     )
   }
@@ -96,10 +189,32 @@ fun EducationalToolsScreen(
       academicYears = state.academicYears,
       gradeLevels = state.gradeLevels,
       subjects = state.subjects,
-      onDismiss = { showCreateQuestion = false },
+      isSaving = state.isSaving,
+      externalErrorAr = dialogErrorAr,
+      onDismiss = {
+        if (!state.isSaving) {
+          showCreateQuestion = false
+          dialogErrorAr = null
+        }
+      },
       onConfirm = { yearId, gradeId, subjectId, qText, qType, diff, options, ans, marks ->
-        showCreateQuestion = false
-        viewModel.createQuestion(yearId, gradeId, subjectId, qText, qType, diff, options, ans, marks)
+        dialogErrorAr = null
+        viewModel.createQuestion(
+          yearId,
+          gradeId,
+          subjectId,
+          qText,
+          qType,
+          diff,
+          options,
+          ans,
+          marks,
+          onSuccess = {
+            showCreateQuestion = false
+            dialogErrorAr = null
+          },
+          onFailure = { err -> dialogErrorAr = err },
+        )
       },
     )
   }
@@ -110,10 +225,31 @@ fun EducationalToolsScreen(
       sections = state.sections,
       subjects = state.subjects,
       students = state.students,
-      onDismiss = { showCreateNote = false },
+      isSaving = state.isSaving,
+      externalErrorAr = dialogErrorAr,
+      onDismiss = {
+        if (!state.isSaving) {
+          showCreateNote = false
+          dialogErrorAr = null
+        }
+      },
       onConfirm = { sectionId, subjectId, studentId, dateIso, cat, rating, obs, action ->
-        showCreateNote = false
-        viewModel.createClassroomNote(sectionId, subjectId, studentId, dateIso, cat, rating, obs, action)
+        dialogErrorAr = null
+        viewModel.createClassroomNote(
+          sectionId,
+          subjectId,
+          studentId,
+          dateIso,
+          cat,
+          rating,
+          obs,
+          action,
+          onSuccess = {
+            showCreateNote = false
+            dialogErrorAr = null
+          },
+          onFailure = { err -> dialogErrorAr = err },
+        )
       },
     )
   }
@@ -126,6 +262,7 @@ fun EducationalToolsScreen(
       if (state.deniedMessageAr == null && !state.isLoading && state.canCreate) {
         FloatingActionButton(
           onClick = {
+            dialogErrorAr = null
             when (state.activeTab) {
               EducationalToolTab.LESSON_PLANS -> showCreatePlan = true
               EducationalToolTab.QUESTION_BANK -> showCreateQuestion = true
@@ -141,7 +278,10 @@ fun EducationalToolsScreen(
   ) { innerPadding ->
     Box(modifier = Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.TopCenter) {
       when {
-        state.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+        state.isLoading -> StandardLoadingState(
+          message = "جارٍ تحميل الأدوات التعليمية…",
+          modifier = Modifier.align(Alignment.Center),
+        )
         state.deniedMessageAr != null -> {
           Column(
             modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(20.dp),
@@ -213,16 +353,57 @@ fun EducationalToolsScreen(
                       }
                     }
                   }
+                  val hasPlanFilters = state.searchQuery.isNotBlank() || state.selectedPlanStatus != null
+                  item {
+                    DomainSectionHeader(
+                      title = "خطط الدروس",
+                      domainPalette = domain,
+                      icon = Icons.Outlined.MenuBook,
+                      trailingCountLabel = "${state.filteredPlans.size} خطة",
+                    )
+                  }
                   if (state.filteredPlans.isEmpty()) {
-                    item { Text("لا توجد خطط دروس مطابقة.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    item {
+                      GamifiedEmptyState(
+                        title = "لا توجد خطط دروس مطابقة",
+                        description = if (hasPlanFilters) {
+                          "جرّب مسح البحث أو تغيير حالة الخطة المختارة."
+                        } else {
+                          "أنشئ خطة درس جديدة لتوثيق الأهداف والأنشطة والواجبات."
+                        },
+                        icon = Icons.Outlined.MenuBook,
+                        domainPalette = domain,
+                        actionLabel = when {
+                          hasPlanFilters -> "مسح التصفية"
+                          state.canCreate -> "إضافة خطة درس"
+                          else -> null
+                        },
+                        onActionClick = when {
+                          hasPlanFilters -> {
+                            {
+                              viewModel.updateSearch("")
+                              viewModel.selectPlanStatus(null)
+                            }
+                          }
+                          state.canCreate -> {
+                            { dialogErrorAr = null; showCreatePlan = true }
+                          }
+                          else -> null
+                        },
+                      )
+                    }
                   } else {
                     items(state.filteredPlans, key = { it.id }) { plan ->
                       LessonPlanCard(
                         plan = plan,
                         canUpdate = state.canUpdate,
                         canDelete = state.canDelete,
+                        isBusy = state.isSaving,
                         onChangeStatus = { next -> viewModel.updateLessonPlanStatus(plan.id, next) },
-                        onDelete = { viewModel.deleteLessonPlan(plan.id) },
+                        onDelete = {
+                          deleteErrorAr = null
+                          pendingDelete = EduPendingDelete.LessonPlan(plan)
+                        },
                       )
                     }
                   }
@@ -246,14 +427,55 @@ fun EducationalToolsScreen(
                       }
                     }
                   }
+                  val hasQuestionFilters = state.searchQuery.isNotBlank() || state.selectedDifficulty != null
+                  item {
+                    DomainSectionHeader(
+                      title = "بنك الأسئلة",
+                      domainPalette = domain,
+                      icon = Icons.Outlined.Quiz,
+                      trailingCountLabel = "${state.filteredQuestions.size} سؤال",
+                    )
+                  }
                   if (state.filteredQuestions.isEmpty()) {
-                    item { Text("لا توجد أسئلة مطابقة.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    item {
+                      GamifiedEmptyState(
+                        title = "لا توجد أسئلة مطابقة",
+                        description = if (hasQuestionFilters) {
+                          "جرّب مسح البحث أو اختيار مستوى صعوبة آخر."
+                        } else {
+                          "أضف أسئلة مصنفة حسب الصعوبة لبناء بنك أسئلة المدرسة."
+                        },
+                        icon = Icons.Outlined.Quiz,
+                        domainPalette = domain,
+                        actionLabel = when {
+                          hasQuestionFilters -> "مسح التصفية"
+                          state.canCreate -> "إضافة سؤال"
+                          else -> null
+                        },
+                        onActionClick = when {
+                          hasQuestionFilters -> {
+                            {
+                              viewModel.updateSearch("")
+                              viewModel.selectDifficulty(null)
+                            }
+                          }
+                          state.canCreate -> {
+                            { dialogErrorAr = null; showCreateQuestion = true }
+                          }
+                          else -> null
+                        },
+                      )
+                    }
                   } else {
                     items(state.filteredQuestions, key = { it.id }) { question ->
                       QuestionCard(
                         question = question,
                         canDelete = state.canDelete,
-                        onDelete = { viewModel.deleteQuestion(question.id) },
+                        isBusy = state.isSaving,
+                        onDelete = {
+                          deleteErrorAr = null
+                          pendingDelete = EduPendingDelete.Question(question)
+                        },
                       )
                     }
                   }
@@ -277,14 +499,55 @@ fun EducationalToolsScreen(
                       }
                     }
                   }
+                  val hasNoteFilters = state.searchQuery.isNotBlank() || state.selectedNoteCategory != null
+                  item {
+                    DomainSectionHeader(
+                      title = "ملاحظات التقييم الصفي",
+                      domainPalette = domain,
+                      icon = Icons.Outlined.EditNote,
+                      trailingCountLabel = "${state.filteredNotes.size} ملاحظة",
+                    )
+                  }
                   if (state.filteredNotes.isEmpty()) {
-                    item { Text("لا توجد ملاحظات صفية مطابقة.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    item {
+                      GamifiedEmptyState(
+                        title = "لا توجد ملاحظات صفية مطابقة",
+                        description = if (hasNoteFilters) {
+                          "جرّب مسح البحث أو تغيير تصنيف الملاحظات."
+                        } else {
+                          "سجّل أول ملاحظة تقييم صفي لمتابعة تقدم الطلبة."
+                        },
+                        icon = Icons.Outlined.EditNote,
+                        domainPalette = domain,
+                        actionLabel = when {
+                          hasNoteFilters -> "مسح التصفية"
+                          state.canCreate -> "إضافة ملاحظة صفية"
+                          else -> null
+                        },
+                        onActionClick = when {
+                          hasNoteFilters -> {
+                            {
+                              viewModel.updateSearch("")
+                              viewModel.selectNoteCategory(null)
+                            }
+                          }
+                          state.canCreate -> {
+                            { dialogErrorAr = null; showCreateNote = true }
+                          }
+                          else -> null
+                        },
+                      )
+                    }
                   } else {
                     items(state.filteredNotes, key = { it.id }) { note ->
                       ClassroomNoteCard(
                         note = note,
                         canDelete = state.canDelete,
-                        onDelete = { viewModel.deleteClassroomNote(note.id) },
+                        isBusy = state.isSaving,
+                        onDelete = {
+                          deleteErrorAr = null
+                          pendingDelete = EduPendingDelete.ClassroomNote(note)
+                        },
                       )
                     }
                   }
@@ -305,6 +568,7 @@ private fun LessonPlanCard(
   plan: LessonPlanModel,
   canUpdate: Boolean,
   canDelete: Boolean,
+  isBusy: Boolean,
   onChangeStatus: (LessonPlanStatus) -> Unit,
   onDelete: () -> Unit,
 ) {
@@ -335,13 +599,17 @@ private fun LessonPlanCard(
               LessonPlanStatus.READY -> LessonPlanStatus.DELIVERED
               LessonPlanStatus.DELIVERED -> LessonPlanStatus.DRAFT
             }
-            TextButton(onClick = { onChangeStatus(next) }, modifier = Modifier.height(48.dp)) {
+            TextButton(onClick = { onChangeStatus(next) }, enabled = !isBusy, modifier = Modifier.height(48.dp)) {
               Text("تحويل إلى: ${next.labelAr}")
             }
           }
           if (canDelete) {
-            IconButton(onClick = onDelete) {
-              Icon(Icons.Outlined.DeleteOutline, contentDescription = "حذف الخطة", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+            IconButton(
+              onClick = onDelete,
+              enabled = !isBusy,
+              modifier = Modifier.testTag("delete_lesson_plan_${plan.id}"),
+            ) {
+              Icon(Icons.Outlined.DeleteOutline, contentDescription = "حذف خطة الدرس ${plan.title}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
             }
           }
         }
@@ -354,6 +622,7 @@ private fun LessonPlanCard(
 private fun QuestionCard(
   question: BankQuestionModel,
   canDelete: Boolean,
+  isBusy: Boolean,
   onDelete: () -> Unit,
 ) {
   Surface(
@@ -378,8 +647,12 @@ private fun QuestionCard(
       Text("الإجابة النموذجية: ${question.correctAnswer}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
       if (canDelete) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-          IconButton(onClick = onDelete) {
-            Icon(Icons.Outlined.DeleteOutline, contentDescription = "حذف السؤال", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+          IconButton(
+            onClick = onDelete,
+            enabled = !isBusy,
+            modifier = Modifier.testTag("delete_question_${question.id}"),
+          ) {
+            Icon(Icons.Outlined.DeleteOutline, contentDescription = "حذف السؤال ${question.questionText.take(40)}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
           }
         }
       }
@@ -391,6 +664,7 @@ private fun QuestionCard(
 private fun ClassroomNoteCard(
   note: ClassroomAssessmentNoteModel,
   canDelete: Boolean,
+  isBusy: Boolean,
   onDelete: () -> Unit,
 ) {
   Surface(
@@ -415,11 +689,29 @@ private fun ClassroomNoteCard(
       }
       if (canDelete) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-          IconButton(onClick = onDelete) {
-            Icon(Icons.Outlined.DeleteOutline, contentDescription = "حذف الملاحظة", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+          IconButton(
+            onClick = onDelete,
+            enabled = !isBusy,
+            modifier = Modifier.testTag("delete_note_${note.id}"),
+          ) {
+            Icon(Icons.Outlined.DeleteOutline, contentDescription = "حذف ملاحظة الطالب ${note.studentName}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
           }
         }
       }
     }
   }
 }
+
+private sealed interface EduPendingDelete {
+  data class LessonPlan(val plan: LessonPlanModel) : EduPendingDelete
+  data class Question(val question: BankQuestionModel) : EduPendingDelete
+  data class ClassroomNote(val note: ClassroomAssessmentNoteModel) : EduPendingDelete
+}
+
+private data class EduDeleteMeta(
+  val title: String,
+  val typeLabel: String,
+  val recordName: String,
+  val warning: String,
+  val confirmTag: String,
+)

@@ -21,7 +21,8 @@ import com.iraqischool.platform.local.model.SchoolModule
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.LocalAppContainer
-import com.iraqischool.platform.ui.FeedbackTone
+import com.iraqischool.platform.local.ui.launchSafeMutation
+import com.iraqischool.platform.local.ui.launchSafeObservation
 import com.iraqischool.platform.ui.UserFeedbackBanner
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +32,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class DigitalOfficeTab(val labelAr: String, val testTag: String) {
   CORRESPONDENCE("المعاملات والمراسلات", "office_tab_correspondence"),
@@ -55,6 +56,7 @@ data class DigitalOfficeUiState(
   val attachments: List<OfficeAttachmentModel> = emptyList(),
   val workflowLogs: List<OfficeWorkflowLogModel> = emptyList(),
   val deniedMessageAr: String? = null,
+  val isSaving: Boolean = false,
   val banner: UserFeedbackBanner? = null,
 ) {
   val canCreate: Boolean
@@ -130,13 +132,19 @@ class DigitalOfficeViewModel(
 
   private val _uiState = MutableStateFlow(DigitalOfficeUiState(todayIso = todayIsoProvider()))
   val uiState: StateFlow<DigitalOfficeUiState> = _uiState.asStateFlow()
+  private val mutationGuard = AtomicBoolean(false)
 
   init {
     observe()
   }
 
   private fun observe() {
-    viewModelScope.launch {
+    launchSafeObservation(
+      operation = "digital_office_observe",
+      onError = { err ->
+        _uiState.update { it.copy(isLoading = false, banner = UserFeedbackBanner(err.userMessageAr, err.tone)) }
+      },
+    ) {
       combine(
         foundationRepository.observePrimarySchool().filterNotNull(),
         sessionManager.sessionFlow,
@@ -202,7 +210,9 @@ class DigitalOfficeViewModel(
     assignedProfileId: String?,
     isConfidential: Boolean,
     referenceNumber: String?,
-  ) = runMutation("تم إنشاء الوثيقة وإدراجها كمسودة في سجل المكتب الرقمي.") { s ->
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم إنشاء الوثيقة وإدراجها كمسودة في سجل المكتب الرقمي.", onSuccess, onFailure) { s ->
     officeRepository.createDocument(
       schoolId = s.schoolId,
       actorRole = s.activeRole,
@@ -225,7 +235,9 @@ class DigitalOfficeViewModel(
     documentId: String,
     targetStatus: OfficeDocumentStatus,
     noteAr: String,
-  ) = runMutation("تم تحديث حالة المعاملة إلى «${targetStatus.labelAr}».") { s ->
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم تحديث حالة المعاملة إلى «${targetStatus.labelAr}».", onSuccess, onFailure) { s ->
     officeRepository.transitionDocumentStatus(
       schoolId = s.schoolId,
       actorRole = s.activeRole,
@@ -240,7 +252,9 @@ class DigitalOfficeViewModel(
     documentId: String,
     assigneeProfileId: String,
     noteAr: String,
-  ) = runMutation("تمت إحالة المعاملة إلى المسؤول المحدد.") { s ->
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تمت إحالة المعاملة إلى المسؤول المحدد.", onSuccess, onFailure) { s ->
     officeRepository.assignDocument(
       schoolId = s.schoolId,
       actorRole = s.activeRole,
@@ -257,7 +271,9 @@ class DigitalOfficeViewModel(
     mimeLabel: String,
     storageRefNote: String,
     sizeKb: Int,
-  ) = runMutation("تم تسجيل بيانات المرفق محلياً بنجاح.") { s ->
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم تسجيل بيانات المرفق محلياً بنجاح.", onSuccess, onFailure) { s ->
     officeRepository.addAttachmentMetadata(
       schoolId = s.schoolId,
       actorRole = s.activeRole,
@@ -270,8 +286,12 @@ class DigitalOfficeViewModel(
     )
   }
 
-  fun deleteDraftDocument(documentId: String) =
-    runMutation("تم حذف المسودة من سجل المكتب الرقمي.") { s ->
+  fun deleteDraftDocument(
+    documentId: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) =
+    runMutation("تم حذف المسودة وسجلات مسار عملها من المكتب الرقمي.", onSuccess, onFailure) { s ->
       officeRepository.deleteDraftDocument(
         schoolId = s.schoolId,
         actorRole = s.activeRole,
@@ -282,19 +302,22 @@ class DigitalOfficeViewModel(
 
   private fun <T> runMutation(
     successMsg: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
     block: suspend (DigitalOfficeUiState) -> LocalRepositoryResult<T>,
   ) {
     val snap = _uiState.value
     if (snap.schoolId.isBlank()) return
-    viewModelScope.launch {
-      val banner = when (val res = block(snap)) {
-        is LocalRepositoryResult.Success -> UserFeedbackBanner(successMsg, FeedbackTone.SUCCESS)
-        is LocalRepositoryResult.Denied -> UserFeedbackBanner(res.decision.reasonAr, FeedbackTone.ERROR)
-        is LocalRepositoryResult.ValidationError -> UserFeedbackBanner(res.messageAr, FeedbackTone.WARNING)
-        is LocalRepositoryResult.NotFound -> UserFeedbackBanner(res.messageAr, FeedbackTone.WARNING)
-        is LocalRepositoryResult.Failure -> UserFeedbackBanner(res.messageAr, FeedbackTone.ERROR)
-      }
-      _uiState.update { it.copy(banner = banner) }
+    launchSafeMutation(
+      operation = "digital_office_mutation",
+      inFlightGuard = mutationGuard,
+      successMessage = successMsg,
+      onSavingChanged = { saving -> _uiState.update { it.copy(isSaving = saving) } },
+      onBanner = { banner -> _uiState.update { it.copy(banner = banner) } },
+      onSuccess = { onSuccess() },
+      onFailure = onFailure,
+    ) {
+      block(snap)
     }
   }
 

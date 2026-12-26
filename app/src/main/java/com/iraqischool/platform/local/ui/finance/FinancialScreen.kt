@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,13 +23,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -62,11 +66,14 @@ import com.iraqischool.platform.local.model.VoucherType
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
 import com.iraqischool.platform.ui.arabicLabel
+import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
+import com.iraqischool.platform.ui.components.GamifiedEmptyState
 import com.iraqischool.platform.ui.components.PlatformTopBar
 import com.iraqischool.platform.ui.components.RoleBadgePill
-import com.iraqischool.platform.ui.components.SectionHeader
 import com.iraqischool.platform.ui.components.SecurityNoticeCard
+import com.iraqischool.platform.ui.components.StandardLoadingState
+import com.iraqischool.platform.ui.theme.IraqiThemeTokens
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -82,13 +89,32 @@ fun FinancialScreen(
   var payingInvoice by remember { mutableStateOf<StudentInvoiceModel?>(null) }
   var cancellingInvoice by remember { mutableStateOf<StudentInvoiceModel?>(null) }
   var reversingVoucher by remember { mutableStateOf<FinancialVoucherModel?>(null) }
+  var dialogErrorAr by remember { mutableStateOf<String?>(null) }
+  val domain = IraqiThemeTokens.domainColors.adminFinance
 
   if (showCreateCategory) {
     CreateCategoryDialog(
-      onDismiss = { showCreateCategory = false },
+      isSaving = state.isSaving,
+      externalErrorAr = dialogErrorAr,
+      onDismiss = {
+        if (!state.isSaving) {
+          showCreateCategory = false
+          dialogErrorAr = null
+        }
+      },
       onConfirm = { code, name, type, desc ->
-        showCreateCategory = false
-        viewModel.createCategory(code, name, type, desc)
+        dialogErrorAr = null
+        viewModel.createCategory(
+          code,
+          name,
+          type,
+          desc,
+          onSuccess = {
+            showCreateCategory = false
+            dialogErrorAr = null
+          },
+          onFailure = { err -> dialogErrorAr = err },
+        )
       },
     )
   }
@@ -98,10 +124,30 @@ fun FinancialScreen(
       academicYears = state.academicYears,
       students = state.billingStudents,
       categories = state.categories,
-      onDismiss = { showCreateInvoice = false },
+      isSaving = state.isSaving,
+      externalErrorAr = dialogErrorAr,
+      onDismiss = {
+        if (!state.isSaving) {
+          showCreateInvoice = false
+          dialogErrorAr = null
+        }
+      },
       onConfirm = { yearId, studentId, catId, title, due, gross, disc ->
-        showCreateInvoice = false
-        viewModel.createInvoice(yearId, studentId, catId, title, due, gross, disc)
+        dialogErrorAr = null
+        viewModel.createInvoice(
+          yearId,
+          studentId,
+          catId,
+          title,
+          due,
+          gross,
+          disc,
+          onSuccess = {
+            showCreateInvoice = false
+            dialogErrorAr = null
+          },
+          onFailure = { err -> dialogErrorAr = err },
+        )
       },
     )
   }
@@ -110,10 +156,31 @@ fun FinancialScreen(
       defaultDateIso = state.todayIso,
       academicYears = state.academicYears,
       categories = state.categories,
-      onDismiss = { showCreateVoucher = false },
+      isSaving = state.isSaving,
+      externalErrorAr = dialogErrorAr,
+      onDismiss = {
+        if (!state.isSaving) {
+          showCreateVoucher = false
+          dialogErrorAr = null
+        }
+      },
       onConfirm = { yearId, vType, catId, party, amount, method, dateIso, note ->
-        showCreateVoucher = false
-        viewModel.createGeneralVoucher(yearId, vType, catId, party, amount, method, dateIso, note)
+        dialogErrorAr = null
+        viewModel.createGeneralVoucher(
+          yearId,
+          vType,
+          catId,
+          party,
+          amount,
+          method,
+          dateIso,
+          note,
+          onSuccess = {
+            showCreateVoucher = false
+            dialogErrorAr = null
+          },
+          onFailure = { err -> dialogErrorAr = err },
+        )
       },
     )
   }
@@ -121,10 +188,29 @@ fun FinancialScreen(
     RecordPaymentDialog(
       invoice = inv,
       defaultDateIso = state.todayIso,
-      onDismiss = { payingInvoice = null },
+      isSaving = state.isSaving,
+      externalErrorAr = dialogErrorAr,
+      onDismiss = {
+        if (!state.isSaving) {
+          payingInvoice = null
+          dialogErrorAr = null
+        }
+      },
       onConfirm = { amount, method, dateIso, party, note ->
-        payingInvoice = null
-        viewModel.recordPayment(inv.id, amount, method, dateIso, party, note)
+        dialogErrorAr = null
+        viewModel.recordPayment(
+          inv.id,
+          amount,
+          method,
+          dateIso,
+          party,
+          note,
+          onSuccess = {
+            payingInvoice = null
+            dialogErrorAr = null
+          },
+          onFailure = { err -> dialogErrorAr = err },
+        )
       },
     )
   }
@@ -133,10 +219,25 @@ fun FinancialScreen(
       title = "إلغاء الفاتورة ${inv.invoiceNumber}",
       description = "يُلغى المستحق مع الاحتفاظ بالسجل لأغراض التدقيق. لا يمكن إلغاء فاتورة لها دفعات معتمدة.",
       confirmLabel = "تأكيد الإلغاء",
-      onDismiss = { cancellingInvoice = null },
+      isSaving = state.isSaving,
+      externalErrorAr = dialogErrorAr,
+      onDismiss = {
+        if (!state.isSaving) {
+          cancellingInvoice = null
+          dialogErrorAr = null
+        }
+      },
       onConfirm = { reason ->
-        cancellingInvoice = null
-        viewModel.cancelInvoice(inv.id, reason)
+        dialogErrorAr = null
+        viewModel.cancelInvoice(
+          inv.id,
+          reason,
+          onSuccess = {
+            cancellingInvoice = null
+            dialogErrorAr = null
+          },
+          onFailure = { err -> dialogErrorAr = err },
+        )
       },
     )
   }
@@ -145,10 +246,25 @@ fun FinancialScreen(
       title = "عكس السند ${vch.voucherNumber}",
       description = "لا تُحذف السندات المعتمدة نهائياً؛ سيتم إنشاء قيد عكسي موثق وتحديث الأرصدة تلقائياً.",
       confirmLabel = "إنشاء قيد عكسي",
-      onDismiss = { reversingVoucher = null },
+      isSaving = state.isSaving,
+      externalErrorAr = dialogErrorAr,
+      onDismiss = {
+        if (!state.isSaving) {
+          reversingVoucher = null
+          dialogErrorAr = null
+        }
+      },
       onConfirm = { reason ->
-        reversingVoucher = null
-        viewModel.reverseVoucher(vch.id, reason)
+        dialogErrorAr = null
+        viewModel.reverseVoucher(
+          vch.id,
+          reason,
+          onSuccess = {
+            reversingVoucher = null
+            dialogErrorAr = null
+          },
+          onFailure = { err -> dialogErrorAr = err },
+        )
       },
     )
   }
@@ -161,6 +277,7 @@ fun FinancialScreen(
       if (state.deniedMessageAr == null && !state.isLoading && state.canCreate && state.activeTab != FinancialTab.REPORT) {
         FloatingActionButton(
           onClick = {
+            dialogErrorAr = null
             when (state.activeTab) {
               FinancialTab.INVOICES -> showCreateInvoice = true
               FinancialTab.VOUCHERS -> showCreateVoucher = true
@@ -177,7 +294,10 @@ fun FinancialScreen(
   ) { innerPadding ->
     Box(modifier = Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.TopCenter) {
       when {
-        state.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+        state.isLoading -> StandardLoadingState(
+          message = "جارٍ تحميل البيانات المالية…",
+          modifier = Modifier.align(Alignment.Center),
+        )
         state.deniedMessageAr != null -> {
           Column(
             modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(20.dp),
@@ -187,7 +307,7 @@ fun FinancialScreen(
             SecurityNoticeCard(icon = Icons.Outlined.Lock, text = state.deniedMessageAr)
             OutlinedButton(
               onClick = onBackClick,
-              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("fin_denied_back_button"),
+              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("fin_denied_back_button"),
             ) { Text("العودة إلى الرئيسية") }
           }
         }
@@ -221,9 +341,23 @@ fun FinancialScreen(
               when (state.activeTab) {
                 FinancialTab.REPORT -> {
                   item { FinancialReportCards(state) }
-                  item { SectionHeader(title = "تفصيل المجاميع حسب البنود المالية") }
+                  item {
+                    DomainSectionHeader(
+                      title = "تفصيل المجاميع حسب البنود المالية",
+                      domainPalette = domain,
+                      icon = Icons.Outlined.AccountBalanceWallet,
+                      trailingCountLabel = "${state.report.categoryTotals.size} بند",
+                    )
+                  }
                   if (state.report.categoryTotals.isEmpty()) {
-                    item { Text("لا توجد حركات مرحلة بعد.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    item {
+                      GamifiedEmptyState(
+                        title = "لا توجد حركات مرحلة بعد",
+                        description = "ستظهر مجاميع البنود المالية تلقائياً فور اعتماد سندات قبض أو صرف.",
+                        icon = Icons.Outlined.AccountBalanceWallet,
+                        domainPalette = domain,
+                      )
+                    }
                   } else {
                     items(state.report.categoryTotals, key = { it.categoryId }) { row ->
                       Surface(
@@ -269,8 +403,46 @@ fun FinancialScreen(
                       )
                     }
                   }
+                  val hasInvoiceFilters = state.searchQuery.isNotBlank() || state.selectedInvoiceStatus != null || state.showArchived
+                  item {
+                    DomainSectionHeader(
+                      title = "الفواتير والأقساط",
+                      domainPalette = domain,
+                      icon = Icons.Outlined.ReceiptLong,
+                      trailingCountLabel = "${state.filteredInvoices.size} فاتورة",
+                    )
+                  }
                   if (state.filteredInvoices.isEmpty()) {
-                    item { Text("لا توجد فواتير مطابقة.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    item {
+                      GamifiedEmptyState(
+                        title = "لا توجد فواتير مطابقة",
+                        description = if (hasInvoiceFilters) {
+                          "جرّب مسح البحث أو تغيير حالة الفاتورة المعروضة."
+                        } else {
+                          "ابدأ بإصدار أول فاتورة أو قسط دراسي للطلاب."
+                        },
+                        icon = Icons.Outlined.ReceiptLong,
+                        domainPalette = domain,
+                        actionLabel = when {
+                          hasInvoiceFilters -> "مسح التصفية"
+                          state.canCreate -> "إصدار فاتورة"
+                          else -> null
+                        },
+                        onActionClick = when {
+                          hasInvoiceFilters -> {
+                            {
+                              viewModel.updateSearch("")
+                              viewModel.selectInvoiceStatus(null)
+                              if (state.showArchived) viewModel.toggleShowArchived(false)
+                            }
+                          }
+                          state.canCreate -> {
+                            { dialogErrorAr = null; showCreateInvoice = true }
+                          }
+                          else -> null
+                        },
+                      )
+                    }
                   } else {
                     items(state.filteredInvoices, key = { it.id }) { inv ->
                       InvoiceCard(
@@ -278,8 +450,8 @@ fun FinancialScreen(
                         canCreate = state.canCreate,
                         canUpdate = state.canUpdate,
                         canArchive = state.canArchive,
-                        onPay = { payingInvoice = inv },
-                        onCancel = { cancellingInvoice = inv },
+                        onPay = { dialogErrorAr = null; payingInvoice = inv },
+                        onCancel = { dialogErrorAr = null; cancellingInvoice = inv },
                         onToggleArchive = { viewModel.setInvoiceArchived(inv.id, !inv.isArchived) },
                       )
                     }
@@ -305,22 +477,82 @@ fun FinancialScreen(
                       }
                     }
                   }
+                  val hasVoucherFilters = state.searchQuery.isNotBlank() || state.selectedVoucherType != null
+                  item {
+                    DomainSectionHeader(
+                      title = "السندات المالية",
+                      domainPalette = domain,
+                      icon = Icons.Outlined.Payments,
+                      trailingCountLabel = "${state.filteredVouchers.size} سند",
+                    )
+                  }
                   if (state.filteredVouchers.isEmpty()) {
-                    item { Text("لا توجد سندات مطابقة.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    item {
+                      GamifiedEmptyState(
+                        title = "لا توجد سندات مطابقة",
+                        description = if (hasVoucherFilters) {
+                          "جرّب تعديل عبارة البحث أو عرض جميع أنواع السندات."
+                        } else {
+                          "لم تُسجّل سندات مالية بعد. يمكنك إنشاء سند قبض أو صرف جديد."
+                        },
+                        icon = Icons.Outlined.Payments,
+                        domainPalette = domain,
+                        actionLabel = when {
+                          hasVoucherFilters -> "مسح التصفية"
+                          state.canCreate -> "إنشاء سند مالي"
+                          else -> null
+                        },
+                        onActionClick = when {
+                          hasVoucherFilters -> {
+                            {
+                              viewModel.updateSearch("")
+                              viewModel.selectVoucherType(null)
+                            }
+                          }
+                          state.canCreate -> {
+                            { dialogErrorAr = null; showCreateVoucher = true }
+                          }
+                          else -> null
+                        },
+                      )
+                    }
                   } else {
                     items(state.filteredVouchers, key = { it.id }) { vch ->
                       VoucherCard(
                         voucher = vch,
                         canUpdate = state.canUpdate,
                         canArchive = state.canArchive,
-                        onReverse = { reversingVoucher = vch },
+                        onReverse = { dialogErrorAr = null; reversingVoucher = vch },
                         onToggleArchive = { viewModel.setVoucherArchived(vch.id, !vch.isArchived) },
                       )
                     }
                   }
                 }
                 FinancialTab.CATEGORIES -> {
-                  items(state.categories, key = { it.id }) { cat -> CategoryCard(cat) }
+                  item {
+                    DomainSectionHeader(
+                      title = "البنود المالية",
+                      domainPalette = domain,
+                      icon = Icons.Outlined.Category,
+                      trailingCountLabel = "${state.categories.size} بند",
+                    )
+                  }
+                  if (state.categories.isEmpty()) {
+                    item {
+                      GamifiedEmptyState(
+                        title = "لا توجد بنود مالية مسجلة",
+                        description = "أضف بنود الإيرادات والمصروفات لتصنيف الفواتير والسندات.",
+                        icon = Icons.Outlined.Category,
+                        domainPalette = domain,
+                        actionLabel = if (state.canCreate) "إضافة بند مالي" else null,
+                        onActionClick = if (state.canCreate) {
+                          { dialogErrorAr = null; showCreateCategory = true }
+                        } else null,
+                      )
+                    }
+                  } else {
+                    items(state.categories, key = { it.id }) { cat -> CategoryCard(cat) }
+                  }
                 }
               }
               item { Spacer(Modifier.height(72.dp)) }

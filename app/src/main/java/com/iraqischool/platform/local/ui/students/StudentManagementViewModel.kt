@@ -14,6 +14,8 @@ import com.iraqischool.platform.local.model.StudentGender
 import com.iraqischool.platform.local.model.StudentModel
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.LocalAppContainer
+import com.iraqischool.platform.local.ui.launchSafeMutation
+import com.iraqischool.platform.local.ui.launchSafeObservation
 import com.iraqischool.platform.ui.FeedbackTone
 import com.iraqischool.platform.ui.UserFeedbackBanner
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,7 +26,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class StudentManagementUiState(
   val isLoading: Boolean = true,
@@ -40,6 +42,7 @@ data class StudentManagementUiState(
   val sectionFilterId: String? = null,
   val statusFilter: StudentEnrollmentStatus? = null,
   val showArchived: Boolean = false,
+  val isSaving: Boolean = false,
   val banner: UserFeedbackBanner? = null,
 ) {
   val filteredStudents: List<StudentModel>
@@ -67,17 +70,23 @@ class StudentManagementViewModel(
 
   private val _uiState = MutableStateFlow(StudentManagementUiState())
   val uiState: StateFlow<StudentManagementUiState> = _uiState.asStateFlow()
+  private val mutationGuard = AtomicBoolean(false)
 
   init {
-    viewModelScope.launch {
+    launchSafeObservation(
+      operation = "students_observe",
+      onError = { err ->
+        _uiState.update { it.copy(isLoading = false, banner = UserFeedbackBanner(err.userMessageAr, err.tone)) }
+      },
+    ) {
       sessionManager.sessionFlow.flatMapLatest { session ->
         val schoolId = session.activeSchoolId
         if (schoolId.isNullOrBlank()) {
           flowOf(null)
         } else {
           combine(
-            studentRepo.observeStudents(schoolId, session.activeRole),
-            schoolAdminRepo.observeSchoolAdminSnapshot(schoolId, session.activeRole),
+            studentRepo.observeStudents(schoolId, session.activeRole, session.activeProfileId),
+            schoolAdminRepo.observeSchoolAdminSnapshot(schoolId, session.activeRole, session.activeProfileId),
           ) { studentRes, schoolRes ->
             Triple(session, studentRes, schoolRes)
           }
@@ -142,19 +151,14 @@ class StudentManagementViewModel(
     address: String,
     status: StudentEnrollmentStatus,
     notes: String,
-  ) {
-    val state = _uiState.value
-    if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      handleResult(
-        studentRepo.createStudent(
-          state.schoolId, state.activeRole, state.activeProfileId,
-          sectionId, studentCode, fullName, gender, dateOfBirthIso,
-          guardianName, guardianPhone, address, status, notes,
-        ),
-        "تم تسجيل الطالب بنجاح.",
-      )
-    }
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("students_create", "تم تسجيل الطالب بنجاح.", onSuccess, onFailure) { state ->
+    studentRepo.createStudent(
+      state.schoolId, state.activeRole, state.activeProfileId,
+      sectionId, studentCode, fullName, gender, dateOfBirthIso,
+      guardianName, guardianPhone, address, status, notes,
+    )
   }
 
   fun updateStudent(
@@ -169,65 +173,62 @@ class StudentManagementViewModel(
     address: String,
     status: StudentEnrollmentStatus,
     notes: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("students_update", "تم تعديل بيانات الطالب بنجاح.", onSuccess, onFailure) { state ->
+    studentRepo.updateStudent(
+      state.schoolId, state.activeRole, state.activeProfileId,
+      studentId, sectionId, studentCode, fullName, gender, dateOfBirthIso,
+      guardianName, guardianPhone, address, status, notes,
+    )
+  }
+
+  fun transferStudent(
+    studentId: String,
+    targetSectionId: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("students_transfer", "تم نقل الطالب إلى الشعبة الجديدة.", onSuccess, onFailure) { state ->
+    studentRepo.transferStudentToSection(
+      state.schoolId, state.activeRole, state.activeProfileId, studentId, targetSectionId,
+    )
+  }
+
+  fun setStudentArchived(studentId: String, archived: Boolean) = runMutation(
+    "students_archive",
+    if (archived) "تمت أرشفة سجل الطالب." else "تمت استعادة سجل الطالب.",
+  ) { state ->
+    studentRepo.setStudentArchived(state.schoolId, state.activeRole, state.activeProfileId, studentId, archived)
+  }
+
+  fun deleteStudent(
+    studentId: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("students_delete", "تم حذف سجل الطالب.", onSuccess, onFailure) { state ->
+    studentRepo.deleteStudent(state.schoolId, state.activeRole, state.activeProfileId, studentId)
+  }
+
+  private fun <T> runMutation(
+    operation: String,
+    successMessage: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+    block: suspend (StudentManagementUiState) -> LocalRepositoryResult<T>,
   ) {
     val state = _uiState.value
     if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      handleResult(
-        studentRepo.updateStudent(
-          state.schoolId, state.activeRole, state.activeProfileId,
-          studentId, sectionId, studentCode, fullName, gender, dateOfBirthIso,
-          guardianName, guardianPhone, address, status, notes,
-        ),
-        "تم تعديل بيانات الطالب بنجاح.",
-      )
+    launchSafeMutation(
+      operation = operation,
+      inFlightGuard = mutationGuard,
+      successMessage = successMessage,
+      onSavingChanged = { saving -> _uiState.update { it.copy(isSaving = saving) } },
+      onBanner = { banner -> _uiState.update { it.copy(banner = banner) } },
+      onSuccess = { onSuccess() },
+      onFailure = onFailure,
+    ) {
+      block(state)
     }
-  }
-
-  fun transferStudent(studentId: String, targetSectionId: String) {
-    val state = _uiState.value
-    if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      handleResult(
-        studentRepo.transferStudentToSection(
-          state.schoolId, state.activeRole, state.activeProfileId, studentId, targetSectionId,
-        ),
-        "تم نقل الطالب إلى الشعبة الجديدة.",
-      )
-    }
-  }
-
-  fun setStudentArchived(studentId: String, archived: Boolean) {
-    val state = _uiState.value
-    if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      handleResult(
-        studentRepo.setStudentArchived(state.schoolId, state.activeRole, state.activeProfileId, studentId, archived),
-        if (archived) "تمت أرشفة سجل الطالب." else "تمت استعادة سجل الطالب.",
-      )
-    }
-  }
-
-  fun deleteStudent(studentId: String) {
-    val state = _uiState.value
-    if (state.schoolId.isBlank()) return
-    viewModelScope.launch {
-      handleResult(
-        studentRepo.deleteStudent(state.schoolId, state.activeRole, state.activeProfileId, studentId),
-        "تم حذف سجل الطالب.",
-      )
-    }
-  }
-
-  private fun <T> handleResult(result: LocalRepositoryResult<T>, successMessage: String) {
-    val banner = when (result) {
-      is LocalRepositoryResult.Success -> UserFeedbackBanner(successMessage, FeedbackTone.SUCCESS)
-      is LocalRepositoryResult.Denied -> UserFeedbackBanner(result.decision.reasonAr, FeedbackTone.ERROR)
-      is LocalRepositoryResult.ValidationError -> UserFeedbackBanner(result.messageAr, FeedbackTone.WARNING)
-      is LocalRepositoryResult.NotFound -> UserFeedbackBanner(result.messageAr, FeedbackTone.WARNING)
-      is LocalRepositoryResult.Failure -> UserFeedbackBanner(result.messageAr, FeedbackTone.ERROR)
-    }
-    _uiState.update { it.copy(banner = banner) }
   }
 
   class Factory(private val container: LocalAppContainer) : ViewModelProvider.Factory {

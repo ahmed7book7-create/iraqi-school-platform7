@@ -23,6 +23,8 @@ import com.iraqischool.platform.local.data.repository.StudentManagementRepositor
 import com.iraqischool.platform.local.data.seed.IraqiDemoSchoolSeeder
 import com.iraqischool.platform.local.data.seed.P22AcademicDemoSeeder
 import com.iraqischool.platform.local.data.seed.P23AcademicRecordsDemoSeeder
+import com.iraqischool.platform.local.data.seed.P32TeacherLinksDemoSeeder
+import com.iraqischool.platform.local.security.TeacherScopeResolver
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.attendance.AttendanceScreen
 import com.iraqischool.platform.local.ui.attendance.AttendanceViewModel
@@ -88,16 +90,23 @@ class P23ScreensUiTest {
       val seed = foundationRepo.ensureDemoSchoolSeeded()
       P22AcademicDemoSeeder(localDb.p22SeedDao()).ensureSeeded(seed.schoolId)
       P23AcademicRecordsDemoSeeder(localDb.p23SeedDao()).ensureSeeded(seed.schoolId)
-      sessionManager.switchRole(initialRole, IraqiDemoSchoolSeeder.PRINCIPAL_PROFILE_ID, seed.schoolId)
+      P32TeacherLinksDemoSeeder(localDb).ensureSeeded(seed.schoolId)
+      val profileId = if (initialRole == SchoolRole.TEACHER) {
+        P32TeacherLinksDemoSeeder.TEACHER_1_PROFILE_ID
+      } else {
+        IraqiDemoSchoolSeeder.PRINCIPAL_PROFILE_ID
+      }
+      sessionManager.switchRole(initialRole, profileId, seed.schoolId)
       seed.schoolId
     }
+    val scopeResolver = TeacherScopeResolver(localDb.localSchoolDao(), localDb.teacherDao())
     return Harness(
       schoolId = schoolId,
       sessionManager = sessionManager,
-      schoolRepo = SchoolAdminRepository(localDb.localSchoolDao(), localDb.schoolStructureDao(), localDb.teacherDao(), localDb.studentDao()),
-      studentRepo = StudentManagementRepository(localDb.localSchoolDao(), localDb.schoolStructureDao(), localDb.studentDao()),
-      attendanceRepo = AttendanceRepository(localDb.localSchoolDao(), localDb.schoolStructureDao(), localDb.studentDao(), localDb.attendanceDao()),
-      gradesRepo = GradesExamsRepository(localDb.localSchoolDao(), localDb.schoolStructureDao(), localDb.studentDao(), localDb.gradesExamsDao()),
+      schoolRepo = SchoolAdminRepository(localDb.localSchoolDao(), localDb.schoolStructureDao(), localDb.teacherDao(), localDb.studentDao(), teacherScopeResolver = scopeResolver),
+      studentRepo = StudentManagementRepository(localDb.localSchoolDao(), localDb.schoolStructureDao(), localDb.studentDao(), teacherScopeResolver = scopeResolver),
+      attendanceRepo = AttendanceRepository(localDb.localSchoolDao(), localDb.schoolStructureDao(), localDb.studentDao(), localDb.attendanceDao(), teacherScopeResolver = scopeResolver),
+      gradesRepo = GradesExamsRepository(localDb.localSchoolDao(), localDb.schoolStructureDao(), localDb.studentDao(), localDb.gradesExamsDao(), teacherScopeResolver = scopeResolver),
     )
   }
 
@@ -165,8 +174,8 @@ class P23ScreensUiTest {
     waitUntil { vm.uiState.value.selectedExamId == "exam_demo_arab_review" && vm.uiState.value.selectedExamGrades.isNotEmpty() }
     composeRule.onNodeWithTag("approve_lock_exam_button").assertIsDisplayed()
 
-    // Switch to TEACHER -> approve button disappears
-    runBlocking { h.sessionManager.switchRole(SchoolRole.TEACHER, "prof_t", h.schoolId) }
+    // Switch to TEACHER (assigned Arabic teacher tchr_demo_02) -> approve button disappears
+    runBlocking { h.sessionManager.switchRole(SchoolRole.TEACHER, P32TeacherLinksDemoSeeder.TEACHER_2_PROFILE_ID, h.schoolId) }
     waitUntil { vm.uiState.value.activeRole == SchoolRole.TEACHER }
     composeRule.onNodeWithTag("approve_lock_exam_button").assertDoesNotExist()
 

@@ -21,6 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     LocalSchoolEntity::class,
     LocalAcademicYearEntity::class,
     LocalStaffProfileEntity::class,
+    LocalStaffTeacherLinkEntity::class,
     LocalAuditLogEntity::class,
     LocalSeedMetadataEntity::class,
     LocalGradeLevelEntity::class,
@@ -67,7 +68,7 @@ abstract class LocalSchoolDatabase : RoomDatabase() {
 
   companion object {
     const val DATABASE_NAME = "iraqi_school_local.db"
-    const val SCHEMA_VERSION = 6
+    const val SCHEMA_VERSION = 7
 
     private val foreignKeysCallback = object : Callback() {
       override fun onOpen(db: SupportSQLiteDatabase) {

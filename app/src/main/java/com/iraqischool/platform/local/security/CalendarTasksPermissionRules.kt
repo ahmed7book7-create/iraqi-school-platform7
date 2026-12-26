@@ -102,6 +102,98 @@ object CalendarTasksPermissionRules {
   fun canDeleteTask(role: SchoolRole): Boolean =
     LocalPermissionPolicy.isAllowed(role, SchoolModule.CALENDAR_TASKS, ModuleAction.DELETE)
 
+  fun canEditExistingEventByProfile(
+    actorRole: SchoolRole,
+    actorProfileId: String,
+    eventType: CalendarEventType,
+    createdByRole: SchoolRole,
+    createdByProfileId: String,
+  ): Boolean {
+    if (actorRole == SchoolRole.PRINCIPAL || actorRole == SchoolRole.VICE_PRINCIPAL) return true
+    if (!canCreateOrManageEventType(actorRole, eventType)) return false
+    val isOfficialLeadershipEvent = createdByRole == SchoolRole.PRINCIPAL || createdByRole == SchoolRole.VICE_PRINCIPAL
+    val isHolidayOrLeave = eventType == CalendarEventType.HOLIDAY || eventType == CalendarEventType.ACADEMIC_LEAVE
+    if (isOfficialLeadershipEvent && isHolidayOrLeave) return false
+    return when (actorRole) {
+      SchoolRole.ADMIN_STAFF -> true
+      SchoolRole.TEACHER, SchoolRole.TECH_ADMIN ->
+        actorProfileId.isNotBlank() && createdByRole == actorRole && createdByProfileId == actorProfileId
+      SchoolRole.ACCOUNTANT -> false
+    }
+  }
+
+  /**
+   * RBAC rule for dismissing a calendar event reminder.
+   * - PRINCIPAL, VICE_PRINCIPAL, ADMIN_STAFF: allowed across the school.
+   * - ACCOUNTANT: denied (no calendar write/manage permission).
+   * - TEACHER: allowed ONLY for events created by the same teacher profile (write mode & scope checked in repo).
+   * - TECH_ADMIN: allowed only for events created by the same profile.
+   */
+  fun canDismissEventReminder(
+    actorRole: SchoolRole,
+    createdByRole: SchoolRole,
+    createdByProfileId: String,
+    actorProfileId: String,
+  ): Boolean = when (actorRole) {
+    SchoolRole.PRINCIPAL,
+    SchoolRole.VICE_PRINCIPAL,
+    SchoolRole.ADMIN_STAFF -> true
+    SchoolRole.ACCOUNTANT -> false
+    SchoolRole.TEACHER ->
+      actorProfileId.isNotBlank() &&
+        createdByRole == SchoolRole.TEACHER &&
+        createdByProfileId == actorProfileId
+    SchoolRole.TECH_ADMIN ->
+      actorProfileId.isNotBlank() && createdByRole == SchoolRole.TECH_ADMIN && createdByProfileId == actorProfileId
+  }
+
+  fun canAccessTaskByProfile(
+    actorRole: SchoolRole,
+    actorProfileId: String?,
+    assigneeProfileId: String,
+    createdByProfileId: String,
+  ): Boolean {
+    if (canViewAllSchoolTasks(actorRole)) return true
+    val cleanActorId = actorProfileId?.trim().orEmpty()
+    if (cleanActorId.isEmpty()) return false
+    return assigneeProfileId == cleanActorId || createdByProfileId == cleanActorId
+  }
+
+  fun canUpdateTaskDetailsByProfile(
+    actorRole: SchoolRole,
+    actorProfileId: String,
+    existingAssigneeRole: SchoolRole,
+    existingAssigneeProfileId: String,
+    createdByProfileId: String,
+  ): Boolean = when (actorRole) {
+    SchoolRole.PRINCIPAL,
+    SchoolRole.VICE_PRINCIPAL -> true
+    SchoolRole.ADMIN_STAFF -> existingAssigneeRole !in setOf(SchoolRole.PRINCIPAL, SchoolRole.VICE_PRINCIPAL)
+    SchoolRole.TEACHER,
+    SchoolRole.TECH_ADMIN ->
+      actorProfileId.isNotBlank() &&
+        createdByProfileId == actorProfileId &&
+        existingAssigneeProfileId == actorProfileId
+    SchoolRole.ACCOUNTANT -> false
+  }
+
+  fun canUpdateTaskStatusByProfile(
+    actorRole: SchoolRole,
+    actorProfileId: String,
+    assigneeRole: SchoolRole,
+    assigneeProfileId: String,
+    createdByProfileId: String,
+  ): Boolean = when (actorRole) {
+    SchoolRole.PRINCIPAL,
+    SchoolRole.VICE_PRINCIPAL -> true
+    SchoolRole.ADMIN_STAFF -> assigneeRole !in setOf(SchoolRole.PRINCIPAL, SchoolRole.VICE_PRINCIPAL)
+    SchoolRole.TEACHER,
+    SchoolRole.TECH_ADMIN ->
+      actorProfileId.isNotBlank() && (assigneeProfileId == actorProfileId || createdByProfileId == actorProfileId)
+    SchoolRole.ACCOUNTANT ->
+      actorProfileId.isNotBlank() && assigneeProfileId == actorProfileId
+  }
+
   fun denied(
     role: SchoolRole,
     action: ModuleAction,

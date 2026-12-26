@@ -19,6 +19,8 @@ import com.iraqischool.platform.local.data.repository.StudentManagementRepositor
 import com.iraqischool.platform.local.data.repository.TeacherManagementRepository
 import com.iraqischool.platform.local.data.seed.IraqiDemoSchoolSeeder
 import com.iraqischool.platform.local.data.seed.P22AcademicDemoSeeder
+import com.iraqischool.platform.local.data.seed.P32TeacherLinksDemoSeeder
+import com.iraqischool.platform.local.security.TeacherScopeResolver
 import com.iraqischool.platform.local.model.StudentEnrollmentStatus
 import com.iraqischool.platform.local.model.StudentGender
 import com.iraqischool.platform.local.model.TeacherEmploymentStatus
@@ -91,13 +93,15 @@ class P22RepositoriesAndRbacTest {
     val seed = foundationRepo.ensureDemoSchoolSeeded()
     val p22Seeder = P22AcademicDemoSeeder(db.p22SeedDao())
     p22Seeder.ensureSeeded(seed.schoolId)
+    P32TeacherLinksDemoSeeder(db).ensureSeeded(seed.schoolId)
+    val scopeResolver = TeacherScopeResolver(db.localSchoolDao(), db.teacherDao())
     return TestStack(
       db = db,
       schoolId = seed.schoolId,
       foundationRepo = foundationRepo,
-      schoolRepo = SchoolAdminRepository(db.localSchoolDao(), db.schoolStructureDao(), db.teacherDao(), db.studentDao()),
+      schoolRepo = SchoolAdminRepository(db.localSchoolDao(), db.schoolStructureDao(), db.teacherDao(), db.studentDao(), teacherScopeResolver = scopeResolver),
       teacherRepo = TeacherManagementRepository(db.localSchoolDao(), db.schoolStructureDao(), db.teacherDao()),
-      studentRepo = StudentManagementRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao()),
+      studentRepo = StudentManagementRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), teacherScopeResolver = scopeResolver),
       p22Seeder = p22Seeder,
     )
   }
@@ -284,9 +288,10 @@ class P22RepositoriesAndRbacTest {
 
     // 1. SCHOOL_MANAGEMENT: all 6 roles can VIEW; only PRINCIPAL can mutate
     for (role in SchoolRole.entries) {
-      val read = s.schoolRepo.observeSchoolAdminSnapshot(s.schoolId, role).first()
+      val actorId = if (role == SchoolRole.TEACHER) P32TeacherLinksDemoSeeder.TEACHER_1_PROFILE_ID else "p_$role"
+      val read = s.schoolRepo.observeSchoolAdminSnapshot(s.schoolId, role, actorId).first()
       assertTrue("Expected VIEW allowed for $role on SCHOOL_MANAGEMENT", read is LocalRepositoryResult.Success)
-      val create = s.schoolRepo.createGradeLevel(s.schoolId, role, "p_$role", "صف $role", SchoolStageType.PRIMARY, 20)
+      val create = s.schoolRepo.createGradeLevel(s.schoolId, role, actorId, "صف $role", SchoolStageType.PRIMARY, 20)
       if (role == SchoolRole.PRINCIPAL) {
         assertTrue(create is LocalRepositoryResult.Success)
       } else {
@@ -320,8 +325,10 @@ class P22RepositoriesAndRbacTest {
     val studentViewAllowed = setOf(SchoolRole.PRINCIPAL, SchoolRole.VICE_PRINCIPAL, SchoolRole.TEACHER, SchoolRole.ADMIN_STAFF)
     val studentCreateAllowed = setOf(SchoolRole.PRINCIPAL, SchoolRole.VICE_PRINCIPAL, SchoolRole.ADMIN_STAFF)
     for (role in SchoolRole.entries) {
-      val read = s.studentRepo.observeStudents(s.schoolId, role).first()
-      val single = s.studentRepo.getStudentById(s.schoolId, role, "p_$role", "std_demo_01")
+      val actorId = if (role == SchoolRole.TEACHER) P32TeacherLinksDemoSeeder.TEACHER_1_PROFILE_ID else "p_$role"
+      val targetStudentId = if (role == SchoolRole.TEACHER) "std_demo_05" else "std_demo_01"
+      val read = s.studentRepo.observeStudents(s.schoolId, role, actorId).first()
+      val single = s.studentRepo.getStudentById(s.schoolId, role, actorId, targetStudentId)
       if (role in studentViewAllowed) {
         assertTrue("Expected VIEW allowed for $role on STUDENT_MANAGEMENT", read is LocalRepositoryResult.Success)
         assertTrue(single is LocalRepositoryResult.Success)

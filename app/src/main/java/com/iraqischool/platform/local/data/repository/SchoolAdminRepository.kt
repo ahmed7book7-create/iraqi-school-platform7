@@ -1,6 +1,5 @@
 package com.iraqischool.platform.local.data.repository
 
-import android.database.sqlite.SQLiteConstraintException
 import com.iraqischool.platform.core.model.SchoolRole
 import com.iraqischool.platform.core.model.SchoolStageType
 import com.iraqischool.platform.local.data.db.LocalAcademicYearEntity
@@ -21,15 +20,19 @@ import com.iraqischool.platform.local.model.SchoolAdminSnapshot
 import com.iraqischool.platform.local.model.SchoolModule
 import com.iraqischool.platform.local.model.SectionModel
 import com.iraqischool.platform.local.model.SubjectModel
+import com.iraqischool.platform.local.security.TeacherScope
+import com.iraqischool.platform.local.security.TeacherScopeResolver
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import java.util.Locale
 import java.util.UUID
 
 /**
  * Operational repository for Section 1: School Administration.
- * Enforces [LocalAuthorizationGuard] inside the repository for every read & mutation,
- * protects referential integrity before hard deletion, and logs operations to `local_audit_logs`.
+ * Enforces [LocalAuthorizationGuard] AND fail-closed [TeacherScopeResolver] isolation inside the
+ * repository for every read & mutation, protects referential integrity before hard deletion,
+ * and logs operations to `local_audit_logs`.
  */
 class SchoolAdminRepository(
   private val schoolDao: LocalSchoolDao,
@@ -39,16 +42,20 @@ class SchoolAdminRepository(
   private val authGuard: LocalAuthorizationGuard = DefaultLocalAuthorizationGuard,
   private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
   private val idGenerator: () -> String = { UUID.randomUUID().toString() },
+  private val teacherScopeResolver: TeacherScopeResolver = TeacherScopeResolver(schoolDao, teacherDao),
 ) : SchoolManagementRepositoryContract {
 
   fun observeSchoolAdminSnapshot(
     schoolId: String,
     actorRole: SchoolRole,
+    actorProfileId: String? = null,
   ): Flow<LocalRepositoryResult<SchoolAdminSnapshot>> {
     val decision = authGuard.check(actorRole, SchoolModule.SCHOOL_MANAGEMENT, ModuleAction.VIEW)
     if (decision is LocalAccessDecision.Denied) {
       return flowOf(LocalRepositoryResult.Denied(decision))
     }
+
+    val scopeFlow = teacherScopeResolver.observeScope(schoolId, actorRole, actorProfileId)
 
     val coreFlow = combine(
       schoolDao.observePrimarySchool(),
@@ -60,25 +67,69 @@ class SchoolAdminRepository(
       CoreBundle(school, years, grades, sections, subjects)
     }
 
-    return combine(
-      coreFlow,
+    val countsFlow = combine(
       teacherDao.observeActiveTeacherCount(schoolId),
       studentDao.observeActiveStudentCount(schoolId),
       studentDao.observeStudents(schoolId),
       teacherDao.observeAssignments(schoolId),
-    ) { core, activeTeachers, activeStudents, allStudents, allAssignments ->
+    ) { activeTeachers, activeStudents, allStudents, allAssignments ->
+      CountsBundle(activeTeachers, activeStudents, allStudents, allAssignments)
+    }
+
+    return combine(scopeFlow, coreFlow, countsFlow) { scope, core, counts ->
+      if (scope is TeacherScope.EmptyBlockedScope) {
+        return@combine LocalRepositoryResult.Denied(
+          TeacherScopeResolver.toDenied(SchoolModule.SCHOOL_MANAGEMENT, ModuleAction.VIEW, scope),
+        )
+      }
+
       val schoolEntity = core.school
         ?: return@combine LocalRepositoryResult.NotFound("لم يتم العثور على المدرسة المحلية.")
-      val yearMap = core.years.associateBy { it.id }
-      val gradeMap = core.grades.associateBy { it.id }
 
-      val activeStudentsByGrade = allStudents.filter { !it.isArchived }.groupingBy { it.gradeLevelId }.eachCount()
-      val activeSectionsByGrade = core.sections.filter { !it.isArchived }.groupingBy { it.gradeLevelId }.eachCount()
-      val activeStudentsBySection = allStudents.filter { !it.isArchived }.groupingBy { it.sectionId }.eachCount()
-      val assignmentsBySection = allAssignments.groupingBy { it.sectionId }.eachCount()
-      val assignmentsBySubject = allAssignments.groupingBy { it.subjectId }.eachCount()
+      val scopedYears = if (scope is TeacherScope.Scoped) {
+        core.years.filter { it.id == scope.academicYearId }
+      } else {
+        core.years
+      }
+      val scopedSections = if (scope is TeacherScope.Scoped) {
+        core.sections.filter { scope.allowsSection(it.id, it.academicYearId) }
+      } else {
+        core.sections
+      }
+      val scopedGradeIds = scopedSections.map { it.gradeLevelId }.toSet()
+      val scopedGrades = if (scope is TeacherScope.Scoped) {
+        core.grades.filter { it.id in scopedGradeIds }
+      } else {
+        core.grades
+      }
+      val scopedSubjects = if (scope is TeacherScope.Scoped) {
+        core.subjects.filter { it.id in scope.assignedSubjectIds }
+      } else {
+        core.subjects
+      }
+      val scopedStudents = if (scope is TeacherScope.Scoped) {
+        counts.allStudents.filter { scope.allowsSection(it.sectionId, it.academicYearId) }
+      } else {
+        counts.allStudents
+      }
+      val scopedAssignments = if (scope is TeacherScope.Scoped) {
+        counts.allAssignments.filter {
+          it.teacherId == scope.linkedTeacherId && it.academicYearId == scope.academicYearId
+        }
+      } else {
+        counts.allAssignments
+      }
 
-      val gradeModels = core.grades.map { g ->
+      val yearMap = scopedYears.associateBy { it.id }
+      val gradeMap = scopedGrades.associateBy { it.id }
+
+      val activeStudentsByGrade = scopedStudents.filter { !it.isArchived }.groupingBy { it.gradeLevelId }.eachCount()
+      val activeSectionsByGrade = scopedSections.filter { !it.isArchived }.groupingBy { it.gradeLevelId }.eachCount()
+      val activeStudentsBySection = scopedStudents.filter { !it.isArchived }.groupingBy { it.sectionId }.eachCount()
+      val assignmentsBySection = scopedAssignments.groupingBy { it.sectionId }.eachCount()
+      val assignmentsBySubject = scopedAssignments.groupingBy { it.subjectId }.eachCount()
+
+      val gradeModels = scopedGrades.map { g ->
         GradeLevelModel(
           id = g.id,
           schoolId = g.schoolId,
@@ -90,7 +141,7 @@ class SchoolAdminRepository(
           activeStudentCount = activeStudentsByGrade[g.id] ?: 0,
         )
       }
-      val sectionModels = core.sections.map { s ->
+      val sectionModels = scopedSections.map { s ->
         SectionModel(
           id = s.id,
           schoolId = s.schoolId,
@@ -106,7 +157,7 @@ class SchoolAdminRepository(
           assignmentCount = assignmentsBySection[s.id] ?: 0,
         )
       }
-      val subjectModels = core.subjects.map { subj ->
+      val subjectModels = scopedSubjects.map { subj ->
         SubjectModel(
           id = subj.id,
           schoolId = subj.schoolId,
@@ -116,6 +167,17 @@ class SchoolAdminRepository(
           isArchived = subj.isArchived,
           assignmentCount = assignmentsBySubject[subj.id] ?: 0,
         )
+      }
+
+      val activeTeacherCount = if (scope is TeacherScope.Scoped) {
+        if (scope.isEmpty) 0 else 1
+      } else {
+        counts.activeTeachers
+      }
+      val activeStudentCount = if (scope is TeacherScope.Scoped) {
+        scopedStudents.count { !it.isArchived }
+      } else {
+        counts.activeStudents
       }
 
       LocalRepositoryResult.Success(
@@ -134,7 +196,7 @@ class SchoolAdminRepository(
             createdAtEpochMs = schoolEntity.createdAtEpochMs,
             updatedAtEpochMs = schoolEntity.updatedAtEpochMs,
           ),
-          academicYears = core.years.map {
+          academicYears = scopedYears.map {
             LocalAcademicYear(
               id = it.id,
               schoolId = it.schoolId,
@@ -149,8 +211,8 @@ class SchoolAdminRepository(
           gradeLevels = gradeModels,
           sections = sectionModels,
           subjects = subjectModels,
-          activeTeacherCount = activeTeachers,
-          activeStudentCount = activeStudents,
+          activeTeacherCount = activeTeacherCount,
+          activeStudentCount = activeStudentCount,
         )
       )
     }
@@ -164,14 +226,16 @@ class SchoolAdminRepository(
     yearId: String,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.UPDATE)?.let { return it }
-    val year = schoolDao.getAcademicYearById(schoolId, yearId)
-      ?: return LocalRepositoryResult.NotFound("العام الدراسي غير موجود.")
-    if (year.isArchived) {
-      return LocalRepositoryResult.ValidationError("لا يمكن تفعيل عام دراسي مؤرشف. يرجى استعادته أولاً.")
+    return runSafeDbWrite(operation = "setCurrentAcademicYear") {
+      val year = schoolDao.getAcademicYearById(schoolId, yearId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("العام الدراسي غير موجود.")
+      if (year.isArchived) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن تفعيل عام دراسي مؤرشف. يرجى استعادته أولاً.")
+      }
+      structureDao.setCurrentAcademicYear(schoolId, yearId)
+      audit(schoolId, actorProfileId, actorRole, "SET_CURRENT_YEAR", true, "تعيين العام الدراسي الحالي إلى ${year.label}.")
+      LocalRepositoryResult.Success(Unit)
     }
-    structureDao.setCurrentAcademicYear(schoolId, yearId)
-    audit(schoolId, actorProfileId, actorRole, "SET_CURRENT_YEAR", true, "تعيين العام الدراسي الحالي إلى ${year.label}.")
-    return LocalRepositoryResult.Success(Unit)
   }
 
   suspend fun setAcademicYearArchived(
@@ -182,15 +246,17 @@ class SchoolAdminRepository(
     archived: Boolean,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.ARCHIVE)?.let { return it }
-    val year = schoolDao.getAcademicYearById(schoolId, yearId)
-      ?: return LocalRepositoryResult.NotFound("العام الدراسي غير موجود.")
-    if (archived && year.isCurrent) {
-      return LocalRepositoryResult.ValidationError("لا يمكن أرشفة العام الدراسي الحالي قبل اختيار عام بديل.")
+    return runSafeDbWrite(operation = "setAcademicYearArchived") {
+      val year = schoolDao.getAcademicYearById(schoolId, yearId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("العام الدراسي غير موجود.")
+      if (archived && year.isCurrent) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن أرشفة العام الدراسي الحالي قبل اختيار عام بديل.")
+      }
+      schoolDao.setAcademicYearArchived(schoolId, yearId, archived)
+      val verb = if (archived) "أرشفة" else "استعادة"
+      audit(schoolId, actorProfileId, actorRole, "ARCHIVE_YEAR", true, "$verb العام الدراسي ${year.label}.")
+      LocalRepositoryResult.Success(Unit)
     }
-    schoolDao.setAcademicYearArchived(schoolId, yearId, archived)
-    val verb = if (archived) "أرشفة" else "استعادة"
-    audit(schoolId, actorProfileId, actorRole, "ARCHIVE_YEAR", true, "$verb العام الدراسي ${year.label}.")
-    return LocalRepositoryResult.Success(Unit)
   }
 
   suspend fun deleteAcademicYear(
@@ -200,20 +266,28 @@ class SchoolAdminRepository(
     yearId: String,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.DELETE)?.let { return it }
-    val year = schoolDao.getAcademicYearById(schoolId, yearId)
-      ?: return LocalRepositoryResult.NotFound("العام الدراسي غير موجود.")
-    if (year.isCurrent) {
-      return LocalRepositoryResult.ValidationError("لا يمكن حذف العام الدراسي الحالي.")
+    return runSafeDbWrite(
+      operation = "deleteAcademicYear",
+      constraintMessageAr = "لا يمكن حذف العام الدراسي لارتباطه ببيانات تابعة. يمكنك أرشفته.",
+    ) {
+      val year = schoolDao.getAcademicYearById(schoolId, yearId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("العام الدراسي غير موجود.")
+      if (year.isCurrent) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن حذف العام الدراسي الحالي.")
+      }
+      val deps = structureDao.countDependenciesForAcademicYear(schoolId, yearId)
+      if (deps.total > 0) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError(
+          "لا يمكن حذف العام الدراسي «${year.label}» لارتباطه ببيانات تابعة (${deps.describeNonZeroAr()}). يمكنك أرشفته.",
+        )
+      }
+      val deletedRows = structureDao.deleteAcademicYear(schoolId, yearId)
+      if (deletedRows == 0) {
+        return@runSafeDbWrite LocalRepositoryResult.NotFound("العام الدراسي غير موجود.")
+      }
+      audit(schoolId, actorProfileId, actorRole, "DELETE_YEAR", true, "حذف العام الدراسي ${year.label}.")
+      LocalRepositoryResult.Success(Unit)
     }
-    val links = structureDao.countSectionsForAcademicYear(schoolId, yearId) +
-      structureDao.countStudentsForAcademicYear(schoolId, yearId) +
-      structureDao.countAssignmentsForAcademicYear(schoolId, yearId)
-    if (links > 0) {
-      return LocalRepositoryResult.ValidationError("لا يمكن حذف العام الدراسي «${year.label}» لارتباطه بشعب أو طلاب أو إسنادات. يمكنك أرشفته.")
-    }
-    structureDao.deleteAcademicYear(schoolId, yearId)
-    audit(schoolId, actorProfileId, actorRole, "DELETE_YEAR", true, "حذف العام الدراسي ${year.label}.")
-    return LocalRepositoryResult.Success(Unit)
   }
   // endregion
 
@@ -233,14 +307,15 @@ class SchoolAdminRepository(
     }
     val id = "grade_${idGenerator()}"
     val now = nowEpochMsProvider()
-    return try {
+    return runSafeDbWrite(
+      operation = "createGradeLevel",
+      onConstraint = { LocalRepositoryResult.ValidationError("الصف «$cleanName» موجود مسبقاً.") },
+    ) {
       structureDao.insertGradeLevel(
         LocalGradeLevelEntity(id, schoolId, cleanName, stageType.name, sortOrder.coerceIn(1, 99), false, now, now)
       )
       audit(schoolId, actorProfileId, actorRole, "CREATE_GRADE_LEVEL", true, "إضافة صف دراسي: $cleanName.")
       LocalRepositoryResult.Success(id)
-    } catch (_: SQLiteConstraintException) {
-      LocalRepositoryResult.ValidationError("الصف «$cleanName» موجود مسبقاً.")
     }
   }
 
@@ -254,13 +329,16 @@ class SchoolAdminRepository(
     sortOrder: Int,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.UPDATE)?.let { return it }
-    val existing = structureDao.getGradeLevelById(schoolId, id)
-      ?: return LocalRepositoryResult.NotFound("الصف غير موجود.")
     val cleanName = nameAr.trim()
     if (cleanName.length < 2) {
       return LocalRepositoryResult.ValidationError("اسم الصف غير صالح.")
     }
-    return try {
+    return runSafeDbWrite(
+      operation = "updateGradeLevel",
+      onConstraint = { LocalRepositoryResult.ValidationError("يوجد صف آخر بنفس الاسم «$cleanName».") },
+    ) {
+      val existing = structureDao.getGradeLevelById(schoolId, id)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الصف غير موجود.")
       structureDao.updateGradeLevel(
         existing.copy(
           nameAr = cleanName,
@@ -271,8 +349,6 @@ class SchoolAdminRepository(
       )
       audit(schoolId, actorProfileId, actorRole, "UPDATE_GRADE_LEVEL", true, "تعديل الصف الدراسي إلى: $cleanName.")
       LocalRepositoryResult.Success(Unit)
-    } catch (_: SQLiteConstraintException) {
-      LocalRepositoryResult.ValidationError("يوجد صف آخر بنفس الاسم «$cleanName».")
     }
   }
 
@@ -284,12 +360,14 @@ class SchoolAdminRepository(
     archived: Boolean,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.ARCHIVE)?.let { return it }
-    val existing = structureDao.getGradeLevelById(schoolId, id)
-      ?: return LocalRepositoryResult.NotFound("الصف غير موجود.")
-    structureDao.setGradeLevelArchived(schoolId, id, archived, nowEpochMsProvider())
-    val verb = if (archived) "أرشفة" else "استعادة"
-    audit(schoolId, actorProfileId, actorRole, "ARCHIVE_GRADE_LEVEL", true, "$verb الصف الدراسي: ${existing.nameAr}.")
-    return LocalRepositoryResult.Success(Unit)
+    return runSafeDbWrite(operation = "setGradeLevelArchived") {
+      val existing = structureDao.getGradeLevelById(schoolId, id)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الصف غير موجود.")
+      structureDao.setGradeLevelArchived(schoolId, id, archived, nowEpochMsProvider())
+      val verb = if (archived) "أرشفة" else "استعادة"
+      audit(schoolId, actorProfileId, actorRole, "ARCHIVE_GRADE_LEVEL", true, "$verb الصف الدراسي: ${existing.nameAr}.")
+      LocalRepositoryResult.Success(Unit)
+    }
   }
 
   suspend fun deleteGradeLevel(
@@ -299,16 +377,25 @@ class SchoolAdminRepository(
     id: String,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.DELETE)?.let { return it }
-    val existing = structureDao.getGradeLevelById(schoolId, id)
-      ?: return LocalRepositoryResult.NotFound("الصف غير موجود.")
-    val secCount = structureDao.countSectionsForGradeLevel(schoolId, id)
-    val stdCount = structureDao.countAllStudentsForGradeLevel(schoolId, id)
-    if (secCount > 0 || stdCount > 0) {
-      return LocalRepositoryResult.ValidationError("لا يمكن حذف الصف «${existing.nameAr}» لوجود $secCount شعبة و$stdCount طالب مرتبطين به. استخدم الأرشفة بدلاً من الحذف.")
+    return runSafeDbWrite(
+      operation = "deleteGradeLevel",
+      constraintMessageAr = "لا يمكن حذف الصف لارتباطه ببيانات تابعة. استخدم الأرشفة بدلاً من الحذف.",
+    ) {
+      val existing = structureDao.getGradeLevelById(schoolId, id)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الصف غير موجود.")
+      val deps = structureDao.countDependenciesForGradeLevel(schoolId, id)
+      if (deps.total > 0) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError(
+          "لا يمكن حذف الصف «${existing.nameAr}» لارتباطه ببيانات تابعة (${deps.describeNonZeroAr()}). استخدم الأرشفة بدلاً من الحذف.",
+        )
+      }
+      val deletedRows = structureDao.deleteGradeLevel(schoolId, id)
+      if (deletedRows == 0) {
+        return@runSafeDbWrite LocalRepositoryResult.NotFound("الصف غير موجود.")
+      }
+      audit(schoolId, actorProfileId, actorRole, "DELETE_GRADE_LEVEL", true, "حذف الصف الدراسي: ${existing.nameAr}.")
+      LocalRepositoryResult.Success(Unit)
     }
-    structureDao.deleteGradeLevel(schoolId, id)
-    audit(schoolId, actorProfileId, actorRole, "DELETE_GRADE_LEVEL", true, "حذف الصف الدراسي: ${existing.nameAr}.")
-    return LocalRepositoryResult.Success(Unit)
   }
   // endregion
 
@@ -327,21 +414,22 @@ class SchoolAdminRepository(
     val cleanName = nameAr.trim()
     if (cleanName.isEmpty()) return LocalRepositoryResult.ValidationError("يرجى إدخال اسم الشعبة (مثال: أ).")
     if (capacity !in 1..100) return LocalRepositoryResult.ValidationError("السعة الاستيعابية يجب أن تكون بين 1 و 100 طالب.")
-    if (schoolDao.getAcademicYearById(schoolId, academicYearId) == null) {
-      return LocalRepositoryResult.NotFound("العام الدراسي المحدد غير موجود.")
-    }
-    val grade = structureDao.getGradeLevelById(schoolId, gradeLevelId)
-      ?: return LocalRepositoryResult.NotFound("الصف الدراسي المحدد غير موجود.")
-    val id = "sec_${idGenerator()}"
-    val now = nowEpochMsProvider()
-    return try {
+    return runSafeDbWrite(
+      operation = "createSection",
+      onConstraint = { LocalRepositoryResult.ValidationError("الشعبة «$cleanName» موجودة مسبقاً لنفس الصف والعام الدراسي.") },
+    ) {
+      if (schoolDao.getAcademicYearById(schoolId, academicYearId) == null) {
+        return@runSafeDbWrite LocalRepositoryResult.NotFound("العام الدراسي المحدد غير موجود.")
+      }
+      val grade = structureDao.getGradeLevelById(schoolId, gradeLevelId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الصف الدراسي المحدد غير موجود.")
+      val id = "sec_${idGenerator()}"
+      val now = nowEpochMsProvider()
       structureDao.insertSection(
         LocalSectionEntity(id, schoolId, academicYearId, gradeLevelId, cleanName, capacity, roomLabel.trim(), false, now, now)
       )
       audit(schoolId, actorProfileId, actorRole, "CREATE_SECTION", true, "إضافة شعبة «$cleanName» للصف ${grade.nameAr}.")
       LocalRepositoryResult.Success(id)
-    } catch (_: SQLiteConstraintException) {
-      LocalRepositoryResult.ValidationError("الشعبة «$cleanName» موجودة مسبقاً لنفس الصف والعام الدراسي.")
     }
   }
 
@@ -355,16 +443,19 @@ class SchoolAdminRepository(
     roomLabel: String,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.UPDATE)?.let { return it }
-    val existing = structureDao.getSectionById(schoolId, id)
-      ?: return LocalRepositoryResult.NotFound("الشعبة غير موجودة.")
     val cleanName = nameAr.trim()
     if (cleanName.isEmpty()) return LocalRepositoryResult.ValidationError("اسم الشعبة مطلوب.")
     if (capacity !in 1..100) return LocalRepositoryResult.ValidationError("السعة يجب أن تكون بين 1 و 100.")
-    val activeStudents = structureDao.countActiveStudentsInSection(schoolId, id)
-    if (capacity < activeStudents) {
-      return LocalRepositoryResult.ValidationError("السعة الجديدة ($capacity) أقل من عدد الطلاب المسجلين حالياً ($activeStudents).")
-    }
-    return try {
+    return runSafeDbWrite(
+      operation = "updateSection",
+      onConstraint = { LocalRepositoryResult.ValidationError("توجد شعبة أخرى بنفس الاسم ضمن نفس الصف والعام.") },
+    ) {
+      val existing = structureDao.getSectionById(schoolId, id)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الشعبة غير موجودة.")
+      val activeStudents = structureDao.countActiveStudentsInSection(schoolId, id)
+      if (capacity < activeStudents) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError("السعة الجديدة ($capacity) أقل من عدد الطلاب المسجلين حالياً ($activeStudents).")
+      }
       structureDao.updateSection(
         existing.copy(
           nameAr = cleanName,
@@ -375,8 +466,6 @@ class SchoolAdminRepository(
       )
       audit(schoolId, actorProfileId, actorRole, "UPDATE_SECTION", true, "تحديث بيانات الشعبة «$cleanName» (السعة $capacity).")
       LocalRepositoryResult.Success(Unit)
-    } catch (_: SQLiteConstraintException) {
-      LocalRepositoryResult.ValidationError("توجد شعبة أخرى بنفس الاسم ضمن نفس الصف والعام.")
     }
   }
 
@@ -388,12 +477,14 @@ class SchoolAdminRepository(
     archived: Boolean,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.ARCHIVE)?.let { return it }
-    val existing = structureDao.getSectionById(schoolId, id)
-      ?: return LocalRepositoryResult.NotFound("الشعبة غير موجودة.")
-    structureDao.setSectionArchived(schoolId, id, archived, nowEpochMsProvider())
-    val verb = if (archived) "أرشفة" else "استعادة"
-    audit(schoolId, actorProfileId, actorRole, "ARCHIVE_SECTION", true, "$verb الشعبة: ${existing.nameAr}.")
-    return LocalRepositoryResult.Success(Unit)
+    return runSafeDbWrite(operation = "setSectionArchived") {
+      val existing = structureDao.getSectionById(schoolId, id)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الشعبة غير موجودة.")
+      structureDao.setSectionArchived(schoolId, id, archived, nowEpochMsProvider())
+      val verb = if (archived) "أرشفة" else "استعادة"
+      audit(schoolId, actorProfileId, actorRole, "ARCHIVE_SECTION", true, "$verb الشعبة: ${existing.nameAr}.")
+      LocalRepositoryResult.Success(Unit)
+    }
   }
 
   suspend fun deleteSection(
@@ -403,16 +494,25 @@ class SchoolAdminRepository(
     id: String,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.DELETE)?.let { return it }
-    val existing = structureDao.getSectionById(schoolId, id)
-      ?: return LocalRepositoryResult.NotFound("الشعبة غير موجودة.")
-    val stdCount = structureDao.countAllStudentsInSection(schoolId, id)
-    val asgCount = structureDao.countAssignmentsForSection(schoolId, id)
-    if (stdCount > 0 || asgCount > 0) {
-      return LocalRepositoryResult.ValidationError("لا يمكن حذف الشعبة «${existing.nameAr}» لارتباطها بـ $stdCount طالب و$asgCount إسناد تدريس. استخدم الأرشفة.")
+    return runSafeDbWrite(
+      operation = "deleteSection",
+      constraintMessageAr = "لا يمكن حذف الشعبة لارتباطها ببيانات تابعة. استخدم الأرشفة.",
+    ) {
+      val existing = structureDao.getSectionById(schoolId, id)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الشعبة غير موجودة.")
+      val deps = structureDao.countDependenciesForSection(schoolId, id)
+      if (deps.total > 0) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError(
+          "لا يمكن حذف الشعبة «${existing.nameAr}» لارتباطها ببيانات تابعة (${deps.describeNonZeroAr()}). استخدم الأرشفة.",
+        )
+      }
+      val deletedRows = structureDao.deleteSection(schoolId, id)
+      if (deletedRows == 0) {
+        return@runSafeDbWrite LocalRepositoryResult.NotFound("الشعبة غير موجودة.")
+      }
+      audit(schoolId, actorProfileId, actorRole, "DELETE_SECTION", true, "حذف الشعبة: ${existing.nameAr}.")
+      LocalRepositoryResult.Success(Unit)
     }
-    structureDao.deleteSection(schoolId, id)
-    audit(schoolId, actorProfileId, actorRole, "DELETE_SECTION", true, "حذف الشعبة: ${existing.nameAr}.")
-    return LocalRepositoryResult.Success(Unit)
   }
   // endregion
 
@@ -427,18 +527,19 @@ class SchoolAdminRepository(
   ): LocalRepositoryResult<String> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.CREATE)?.let { return it }
     val cleanName = nameAr.trim()
-    val cleanCode = code.trim().uppercase()
+    val cleanCode = code.trim().uppercase(Locale.ROOT)
     if (cleanName.length < 2) return LocalRepositoryResult.ValidationError("اسم المادة يجب أن لا يقل عن حرفين.")
     if (cleanCode.length < 2) return LocalRepositoryResult.ValidationError("رمز المادة مطلوب (مثال: BIO).")
     if (weeklyHours !in 1..20) return LocalRepositoryResult.ValidationError("عدد الحصص الأسبوعية يجب أن يكون بين 1 و 20.")
     val id = "subj_${idGenerator()}"
     val now = nowEpochMsProvider()
-    return try {
+    return runSafeDbWrite(
+      operation = "createSubject",
+      onConstraint = { LocalRepositoryResult.ValidationError("رمز المادة «$cleanCode» مستخدم مسبقاً.") },
+    ) {
       structureDao.insertSubject(LocalSubjectEntity(id, schoolId, cleanName, cleanCode, weeklyHours, false, now, now))
       audit(schoolId, actorProfileId, actorRole, "CREATE_SUBJECT", true, "إضافة مادة دراسية: $cleanName ($cleanCode).")
       LocalRepositoryResult.Success(id)
-    } catch (_: SQLiteConstraintException) {
-      LocalRepositoryResult.ValidationError("رمز المادة «$cleanCode» مستخدم مسبقاً.")
     }
   }
 
@@ -452,15 +553,18 @@ class SchoolAdminRepository(
     weeklyHours: Int,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.UPDATE)?.let { return it }
-    val existing = structureDao.getSubjectById(schoolId, id)
-      ?: return LocalRepositoryResult.NotFound("المادة غير موجودة.")
     val cleanName = nameAr.trim()
-    val cleanCode = code.trim().uppercase()
+    val cleanCode = code.trim().uppercase(Locale.ROOT)
     if (cleanName.length < 2 || cleanCode.length < 2) {
       return LocalRepositoryResult.ValidationError("يرجى إدخال اسم ورمز صالحَين للمادة.")
     }
     if (weeklyHours !in 1..20) return LocalRepositoryResult.ValidationError("عدد الحصص يجب أن يكون بين 1 و 20.")
-    return try {
+    return runSafeDbWrite(
+      operation = "updateSubject",
+      onConstraint = { LocalRepositoryResult.ValidationError("رمز المادة «$cleanCode» مستخدم لمادة أخرى.") },
+    ) {
+      val existing = structureDao.getSubjectById(schoolId, id)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("المادة غير موجودة.")
       structureDao.updateSubject(
         existing.copy(
           nameAr = cleanName,
@@ -471,8 +575,6 @@ class SchoolAdminRepository(
       )
       audit(schoolId, actorProfileId, actorRole, "UPDATE_SUBJECT", true, "تحديث المادة الدراسية: $cleanName.")
       LocalRepositoryResult.Success(Unit)
-    } catch (_: SQLiteConstraintException) {
-      LocalRepositoryResult.ValidationError("رمز المادة «$cleanCode» مستخدم لمادة أخرى.")
     }
   }
 
@@ -484,12 +586,14 @@ class SchoolAdminRepository(
     archived: Boolean,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.ARCHIVE)?.let { return it }
-    val existing = structureDao.getSubjectById(schoolId, id)
-      ?: return LocalRepositoryResult.NotFound("المادة غير موجودة.")
-    structureDao.setSubjectArchived(schoolId, id, archived, nowEpochMsProvider())
-    val verb = if (archived) "أرشفة" else "استعادة"
-    audit(schoolId, actorProfileId, actorRole, "ARCHIVE_SUBJECT", true, "$verb المادة: ${existing.nameAr}.")
-    return LocalRepositoryResult.Success(Unit)
+    return runSafeDbWrite(operation = "setSubjectArchived") {
+      val existing = structureDao.getSubjectById(schoolId, id)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("المادة غير موجودة.")
+      structureDao.setSubjectArchived(schoolId, id, archived, nowEpochMsProvider())
+      val verb = if (archived) "أرشفة" else "استعادة"
+      audit(schoolId, actorProfileId, actorRole, "ARCHIVE_SUBJECT", true, "$verb المادة: ${existing.nameAr}.")
+      LocalRepositoryResult.Success(Unit)
+    }
   }
 
   suspend fun deleteSubject(
@@ -499,15 +603,25 @@ class SchoolAdminRepository(
     id: String,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.DELETE)?.let { return it }
-    val existing = structureDao.getSubjectById(schoolId, id)
-      ?: return LocalRepositoryResult.NotFound("المادة غير موجودة.")
-    val count = structureDao.countAssignmentsForSubject(schoolId, id)
-    if (count > 0) {
-      return LocalRepositoryResult.ValidationError("لا يمكن حذف المادة «${existing.nameAr}» لارتباطها بـ $count إسناد تدريس. يمكنك أرشفتها.")
+    return runSafeDbWrite(
+      operation = "deleteSubject",
+      constraintMessageAr = "لا يمكن حذف المادة لارتباطها ببيانات تابعة. يمكنك أرشفتها.",
+    ) {
+      val existing = structureDao.getSubjectById(schoolId, id)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("المادة غير موجودة.")
+      val deps = structureDao.countDependenciesForSubject(schoolId, id)
+      if (deps.total > 0) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError(
+          "لا يمكن حذف المادة «${existing.nameAr}» لارتباطها ببيانات تابعة (${deps.describeNonZeroAr()}). يمكنك أرشفتها.",
+        )
+      }
+      val deletedRows = structureDao.deleteSubject(schoolId, id)
+      if (deletedRows == 0) {
+        return@runSafeDbWrite LocalRepositoryResult.NotFound("المادة غير موجودة.")
+      }
+      audit(schoolId, actorProfileId, actorRole, "DELETE_SUBJECT", true, "حذف المادة: ${existing.nameAr}.")
+      LocalRepositoryResult.Success(Unit)
     }
-    structureDao.deleteSubject(schoolId, id)
-    audit(schoolId, actorProfileId, actorRole, "DELETE_SUBJECT", true, "حذف المادة: ${existing.nameAr}.")
-    return LocalRepositoryResult.Success(Unit)
   }
   // endregion
 
@@ -533,19 +647,21 @@ class SchoolAdminRepository(
     allowed: Boolean,
     summaryAr: String,
   ) {
-    schoolDao.insertAuditLog(
-      LocalAuditLogEntity(
-        id = "audit_${idGenerator()}",
-        schoolId = schoolId,
-        actorProfileId = actorProfileId,
-        actorRole = actorRole.name,
-        module = SchoolModule.SCHOOL_MANAGEMENT.name,
-        action = action,
-        allowed = allowed,
-        summaryAr = summaryAr,
-        createdAtEpochMs = nowEpochMsProvider(),
+    safeAuditWrite(operation = "schoolAdminAudit:$action") {
+      schoolDao.insertAuditLog(
+        LocalAuditLogEntity(
+          id = "audit_${idGenerator()}",
+          schoolId = schoolId,
+          actorProfileId = actorProfileId,
+          actorRole = actorRole.name,
+          module = SchoolModule.SCHOOL_MANAGEMENT.name,
+          action = action,
+          allowed = allowed,
+          summaryAr = summaryAr,
+          createdAtEpochMs = nowEpochMsProvider(),
+        )
       )
-    )
+    }
   }
 
   private data class CoreBundle(
@@ -554,5 +670,12 @@ class SchoolAdminRepository(
     val grades: List<LocalGradeLevelEntity>,
     val sections: List<LocalSectionEntity>,
     val subjects: List<LocalSubjectEntity>,
+  )
+
+  private data class CountsBundle(
+    val activeTeachers: Int,
+    val activeStudents: Int,
+    val allStudents: List<com.iraqischool.platform.local.data.db.LocalStudentEntity>,
+    val allAssignments: List<com.iraqischool.platform.local.data.db.LocalTeacherAssignmentEntity>,
   )
 }

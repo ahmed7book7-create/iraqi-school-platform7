@@ -31,7 +31,9 @@ import com.iraqischool.platform.local.model.TaskSummaryStats
 import com.iraqischool.platform.local.security.CalendarTasksPermissionRules
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.LocalAppContainer
-import com.iraqischool.platform.ui.FeedbackTone
+import com.iraqischool.platform.local.ui.LocalErrorHandler
+import com.iraqischool.platform.local.ui.launchSafeMutation
+import com.iraqischool.platform.local.ui.launchSafeObservation
 import com.iraqischool.platform.ui.UserFeedbackBanner
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,7 +43,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class CalendarTasksTab(val labelAr: String) {
   CALENDAR("التقويم"),
@@ -77,6 +79,7 @@ data class CalendarTasksUiState(
   val taskStats: TaskSummaryStats = TaskSummaryStats(),
   val reminders: List<LocalReminderItem> = emptyList(),
   val deniedMessageAr: String? = null,
+  val isSaving: Boolean = false,
   val banner: UserFeedbackBanner? = null,
 ) {
   val visibleRangeIso: Pair<String, String>
@@ -102,7 +105,12 @@ data class CalendarTasksUiState(
 
   val visibleCalendarItems: List<CalendarDisplayItem>
     get() {
-      val (rangeStart, rangeEnd) = visibleRangeIso
+      val (rangeStart, rangeEnd) = when (viewMode) {
+        CalendarViewMode.DAY ->
+          if (CalendarDateUtils.parseIsoDateOrNull(anchorDateIso) != null) anchorDateIso to anchorDateIso else return emptyList()
+        CalendarViewMode.WEEK -> CalendarDateUtils.weekRangeSatFirstOrNull(anchorDateIso) ?: return emptyList()
+        CalendarViewMode.MONTH -> CalendarDateUtils.monthRangeOrNull(anchorDateIso) ?: return emptyList()
+      }
       val q = eventSearchQuery.trim()
       val items = mutableListOf<CalendarDisplayItem>()
       filteredEvents.forEach { evt ->
@@ -168,32 +176,38 @@ class CalendarTasksViewModel(
 
   private val _uiState = MutableStateFlow(CalendarTasksUiState(todayIso = todayIsoProvider(), anchorDateIso = todayIsoProvider()))
   val uiState: StateFlow<CalendarTasksUiState> = _uiState.asStateFlow()
+  private val mutationGuard = AtomicBoolean(false)
 
   init {
     observe()
   }
 
   private fun observe() {
-    viewModelScope.launch {
+    launchSafeObservation(
+      operation = "calendar_tasks_observe",
+      onError = { err ->
+        _uiState.update { it.copy(isLoading = false, banner = UserFeedbackBanner(err.userMessageAr, err.tone)) }
+      },
+    ) {
       combine(
         foundationRepository.observePrimarySchool().filterNotNull(),
         sessionManager.sessionFlow,
       ) { school, session -> school to session }
         .flatMapLatest { (school, session) ->
           val role = session.activeRole
-          val profileId = session.activeProfileId ?: ""
+          val profileId = session.activeProfileId?.takeIf { it.isNotBlank() }
           combine(
-            schoolAdminRepository.observeSchoolAdminSnapshot(school.id, role),
+            schoolAdminRepository.observeSchoolAdminSnapshot(school.id, role, profileId),
             foundationRepository.observeRoleProfiles(school.id),
-            calendarRepository.observeEvents(school.id, role),
-            calendarRepository.observeLinkedExams(school.id, role),
-            taskRepository.observeTasks(school.id, role),
+            calendarRepository.observeEvents(school.id, role, profileId),
+            calendarRepository.observeLinkedExams(school.id, role, profileId),
+            taskRepository.observeTasks(school.id, role, profileId),
           ) { snapshotRes, profiles, eventsRes, linkedExams, tasksRes ->
             val snapshot = (snapshotRes as? LocalRepositoryResult.Success)?.data
             ObservedBundle(
               schoolId = school.id,
               role = role,
-              profileId = profileId,
+              profileId = profileId.orEmpty(),
               years = snapshot?.academicYears.orEmpty(),
               grades = snapshot?.gradeLevels.orEmpty(),
               sections = snapshot?.sections.orEmpty(),
@@ -216,7 +230,7 @@ class CalendarTasksViewModel(
               schoolId = b.schoolId,
               activeRole = b.role,
               activeProfileId = b.profileId.ifBlank {
-                b.profiles.firstOrNull { it.role == b.role }?.id ?: "unknown"
+                if (b.role == SchoolRole.TEACHER) "" else b.profiles.firstOrNull { it.role == b.role }?.id ?: "unknown"
               },
               todayIso = today,
               canViewLinkedExams = CalendarTasksPermissionRules.canViewLinkedExams(b.role),
@@ -251,22 +265,36 @@ class CalendarTasksViewModel(
 
   fun shiftAnchorDate(step: Int) {
     _uiState.update { state ->
-      val next = when (state.viewMode) {
-        CalendarViewMode.DAY -> CalendarDateUtils.addDays(state.anchorDateIso, step.toLong())
-        CalendarViewMode.WEEK -> CalendarDateUtils.addDays(state.anchorDateIso, step * 7L)
-        CalendarViewMode.MONTH -> CalendarDateUtils.addMonths(state.anchorDateIso, step)
+      try {
+        val next = when (state.viewMode) {
+          CalendarViewMode.DAY -> CalendarDateUtils.addDays(state.anchorDateIso, step.toLong())
+          CalendarViewMode.WEEK -> CalendarDateUtils.addDays(state.anchorDateIso, step * 7L)
+          CalendarViewMode.MONTH -> CalendarDateUtils.addMonths(state.anchorDateIso, step)
+        }
+        state.copy(anchorDateIso = next)
+      } catch (t: Throwable) {
+        val classified = LocalErrorHandler.handleThrowable("calendar_shift_anchor_date", t)
+        state.copy(banner = UserFeedbackBanner(classified.userMessageAr, classified.tone))
       }
-      state.copy(anchorDateIso = next)
     }
   }
 
   fun jumpToToday() = _uiState.update { it.copy(anchorDateIso = todayIsoProvider()) }
 
-  fun createEvent(input: CalendarEventInput) = runMutation("تمت إضافة الحدث المدرسي إلى التقويم المحلي.") { s ->
+  fun createEvent(
+    input: CalendarEventInput,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تمت إضافة الحدث المدرسي إلى التقويم المحلي.", onSuccess, onFailure) { s ->
     calendarRepository.createEvent(s.schoolId, s.activeRole, s.activeProfileId, input)
   }
 
-  fun updateEvent(eventId: String, input: CalendarEventInput) = runMutation("تم حفظ تعديلات الحدث المدرسي.") { s ->
+  fun updateEvent(
+    eventId: String,
+    input: CalendarEventInput,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم حفظ تعديلات الحدث المدرسي.", onSuccess, onFailure) { s ->
     calendarRepository.updateEvent(s.schoolId, s.activeRole, s.activeProfileId, eventId, input)
   }
 
@@ -276,15 +304,28 @@ class CalendarTasksViewModel(
     calendarRepository.setEventArchived(s.schoolId, s.activeRole, s.activeProfileId, eventId, archived)
   }
 
-  fun deleteEvent(eventId: String) = runMutation("تم حذف الحدث المدرسي نهائياً.") { s ->
+  fun deleteEvent(
+    eventId: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم حذف الحدث المدرسي نهائياً.", onSuccess, onFailure) { s ->
     calendarRepository.deleteEvent(s.schoolId, s.activeRole, s.activeProfileId, eventId)
   }
 
-  fun createTask(input: SchoolTaskInput) = runMutation("تم إنشاء المهمة وإسنادها بنجاح.") { s ->
+  fun createTask(
+    input: SchoolTaskInput,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم إنشاء المهمة وإسنادها بنجاح.", onSuccess, onFailure) { s ->
     taskRepository.createTask(s.schoolId, s.activeRole, s.activeProfileId, input)
   }
 
-  fun updateTask(taskId: String, input: SchoolTaskInput) = runMutation("تم حفظ تعديلات المهمة.") { s ->
+  fun updateTask(
+    taskId: String,
+    input: SchoolTaskInput,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم حفظ تعديلات المهمة.", onSuccess, onFailure) { s ->
     taskRepository.updateTask(s.schoolId, s.activeRole, s.activeProfileId, taskId, input)
   }
 
@@ -298,7 +339,11 @@ class CalendarTasksViewModel(
     taskRepository.setTaskArchived(s.schoolId, s.activeRole, s.activeProfileId, taskId, archived)
   }
 
-  fun deleteTask(taskId: String) = runMutation("تم حذف المهمة نهائياً.") { s ->
+  fun deleteTask(
+    taskId: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) = runMutation("تم حذف المهمة نهائياً.", onSuccess, onFailure) { s ->
     taskRepository.deleteTask(s.schoolId, s.activeRole, s.activeProfileId, taskId)
   }
 
@@ -313,19 +358,22 @@ class CalendarTasksViewModel(
 
   private fun <T> runMutation(
     successMsg: String,
+    onSuccess: () -> Unit = {},
+    onFailure: (String) -> Unit = {},
     block: suspend (CalendarTasksUiState) -> LocalRepositoryResult<T>,
   ) {
     val snap = _uiState.value
     if (snap.schoolId.isBlank()) return
-    viewModelScope.launch {
-      val banner = when (val res = block(snap)) {
-        is LocalRepositoryResult.Success -> UserFeedbackBanner(successMsg, FeedbackTone.SUCCESS)
-        is LocalRepositoryResult.Denied -> UserFeedbackBanner(res.decision.reasonAr, FeedbackTone.ERROR)
-        is LocalRepositoryResult.ValidationError -> UserFeedbackBanner(res.messageAr, FeedbackTone.WARNING)
-        is LocalRepositoryResult.NotFound -> UserFeedbackBanner(res.messageAr, FeedbackTone.WARNING)
-        is LocalRepositoryResult.Failure -> UserFeedbackBanner(res.messageAr, FeedbackTone.ERROR)
-      }
-      _uiState.update { it.copy(banner = banner) }
+    launchSafeMutation(
+      operation = "calendar_tasks_mutation",
+      inFlightGuard = mutationGuard,
+      successMessage = successMsg,
+      onSavingChanged = { saving -> _uiState.update { it.copy(isSaving = saving) } },
+      onBanner = { banner -> _uiState.update { it.copy(banner = banner) } },
+      onSuccess = { onSuccess() },
+      onFailure = onFailure,
+    ) {
+      block(snap)
     }
   }
 

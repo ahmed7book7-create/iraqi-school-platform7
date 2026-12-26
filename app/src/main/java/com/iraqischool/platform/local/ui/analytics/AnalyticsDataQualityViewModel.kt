@@ -12,6 +12,8 @@ import com.iraqischool.platform.local.model.DataQualityIssue
 import com.iraqischool.platform.local.model.DataQualitySeverity
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.LocalAppContainer
+import com.iraqischool.platform.local.ui.launchSafeObservation
+import com.iraqischool.platform.ui.UserFeedbackBanner
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +23,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 
 enum class AnalyticsTab(val labelAr: String, val testTag: String) {
   METRICS("المؤشرات الحية", "analytics_tab_metrics"),
@@ -35,6 +36,7 @@ data class AnalyticsDataQualityUiState(
   val selectedSeverity: DataQualitySeverity? = null,
   val snapshot: AnalyticsDataQualitySnapshot? = null,
   val deniedMessageAr: String? = null,
+  val banner: UserFeedbackBanner? = null,
 ) {
   val filteredIssues: List<DataQualityIssue>
     get() {
@@ -59,7 +61,17 @@ class AnalyticsDataQualityViewModel(
   }
 
   private fun observe() {
-    viewModelScope.launch {
+    launchSafeObservation(
+      operation = "analytics_observe",
+      onError = { err ->
+        _uiState.update {
+          it.copy(
+            isLoading = false,
+            banner = UserFeedbackBanner(err.userMessageAr, err.tone),
+          )
+        }
+      },
+    ) {
       combine(
         foundationRepository.observePrimarySchool().filterNotNull(),
         sessionManager.sessionFlow,
@@ -94,6 +106,7 @@ class AnalyticsDataQualityViewModel(
 
   fun selectTab(tab: AnalyticsTab) = _uiState.update { it.copy(activeTab = tab) }
   fun selectSeverity(severity: DataQualitySeverity?) = _uiState.update { it.copy(selectedSeverity = severity) }
+  fun dismissBanner() = _uiState.update { it.copy(banner = null) }
 
   class Factory(private val container: LocalAppContainer) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")

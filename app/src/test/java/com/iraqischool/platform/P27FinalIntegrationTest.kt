@@ -31,6 +31,8 @@ import com.iraqischool.platform.local.data.seed.P23AcademicRecordsDemoSeeder
 import com.iraqischool.platform.local.data.seed.P24CalendarTasksDemoSeeder
 import com.iraqischool.platform.local.data.seed.P25DemoSeeder
 import com.iraqischool.platform.local.data.seed.P26DemoSeeder
+import com.iraqischool.platform.local.data.seed.P32TeacherLinksDemoSeeder
+import com.iraqischool.platform.local.security.TeacherScopeResolver
 import com.iraqischool.platform.local.model.AttendanceStatus
 import com.iraqischool.platform.local.model.ExamType
 import com.iraqischool.platform.local.model.OfficeDocumentStatus
@@ -106,6 +108,7 @@ class P27FinalIntegrationTest {
     P24CalendarTasksDemoSeeder(db.p24SeedDao()).ensureSeeded(s.schoolId)
     P25DemoSeeder(db.p25SeedDao()).ensureSeeded(s.schoolId)
     P26DemoSeeder(db.p26SeedDao()).ensureSeeded(s.schoolId)
+    P32TeacherLinksDemoSeeder(db).ensureSeeded(s.schoolId)
     return Triple(s.schoolId, s.defaultPrincipalProfileId, IraqiDemoSchoolSeeder.DEMO_YEAR_ID)
   }
 
@@ -114,33 +117,36 @@ class P27FinalIntegrationTest {
     return if (p1.exists()) p1 else File("app/schemas/com.iraqischool.platform.local.data.db.LocalSchoolDatabase/$version.json")
   }
 
-  private fun buildRepos(db: LocalSchoolDatabase, todayIso: String = "2026-12-21") = RepoBundle(
-    foundation = LocalSchoolFoundationRepository(db.localSchoolDao(), IraqiDemoSchoolSeeder(db.localSchoolDao())),
-    schoolAdmin = SchoolAdminRepository(db.localSchoolDao(), db.schoolStructureDao(), db.teacherDao(), db.studentDao()),
-    teachers = TeacherManagementRepository(db.localSchoolDao(), db.schoolStructureDao(), db.teacherDao()),
-    students = StudentManagementRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao()),
-    attendance = AttendanceRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.attendanceDao()),
-    grades = GradesExamsRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.gradesExamsDao()),
-    calendar = CalendarRepository(db.localSchoolDao(), db.schoolStructureDao(), db.calendarEventDao(), db.gradesExamsDao()),
-    tasks = SchoolTaskRepository(db.localSchoolDao(), db.schoolTaskDao()),
-    finance = FinancialRepository(db.localSchoolDao(), db.studentDao(), db.financeDao()),
-    eduTools = EducationalToolsRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.educationalToolsDao()),
-    office = DigitalOfficeRepository(db.localSchoolDao(), db.digitalOfficeDao()),
-    analytics = AnalyticsDataQualityRepository(
-      schoolDao = db.localSchoolDao(),
-      structureDao = db.schoolStructureDao(),
-      teacherDao = db.teacherDao(),
-      studentDao = db.studentDao(),
-      attendanceDao = db.attendanceDao(),
-      gradesDao = db.gradesExamsDao(),
-      calendarDao = db.calendarEventDao(),
-      taskDao = db.schoolTaskDao(),
-      financeDao = db.financeDao(),
-      toolsDao = db.educationalToolsDao(),
-      officeDao = db.digitalOfficeDao(),
-      todayIsoProvider = { todayIso },
-    ),
-  )
+  private fun buildRepos(db: LocalSchoolDatabase, todayIso: String = "2026-12-21"): RepoBundle {
+    val scopeResolver = TeacherScopeResolver(db.localSchoolDao(), db.teacherDao())
+    return RepoBundle(
+      foundation = LocalSchoolFoundationRepository(db.localSchoolDao(), IraqiDemoSchoolSeeder(db.localSchoolDao())),
+      schoolAdmin = SchoolAdminRepository(db.localSchoolDao(), db.schoolStructureDao(), db.teacherDao(), db.studentDao(), teacherScopeResolver = scopeResolver),
+      teachers = TeacherManagementRepository(db.localSchoolDao(), db.schoolStructureDao(), db.teacherDao()),
+      students = StudentManagementRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), teacherScopeResolver = scopeResolver),
+      attendance = AttendanceRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.attendanceDao(), teacherScopeResolver = scopeResolver),
+      grades = GradesExamsRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.gradesExamsDao(), teacherScopeResolver = scopeResolver),
+      calendar = CalendarRepository(db.localSchoolDao(), db.schoolStructureDao(), db.calendarEventDao(), db.gradesExamsDao(), teacherScopeResolver = scopeResolver),
+      tasks = SchoolTaskRepository(db.localSchoolDao(), db.schoolTaskDao(), teacherScopeResolver = scopeResolver),
+      finance = FinancialRepository(db.localSchoolDao(), db.studentDao(), db.financeDao()),
+      eduTools = EducationalToolsRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.educationalToolsDao(), teacherScopeResolver = scopeResolver),
+      office = DigitalOfficeRepository(db.localSchoolDao(), db.digitalOfficeDao()),
+      analytics = AnalyticsDataQualityRepository(
+        schoolDao = db.localSchoolDao(),
+        structureDao = db.schoolStructureDao(),
+        teacherDao = db.teacherDao(),
+        studentDao = db.studentDao(),
+        attendanceDao = db.attendanceDao(),
+        gradesDao = db.gradesExamsDao(),
+        calendarDao = db.calendarEventDao(),
+        taskDao = db.schoolTaskDao(),
+        financeDao = db.financeDao(),
+        toolsDao = db.educationalToolsDao(),
+        officeDao = db.digitalOfficeDao(),
+        todayIsoProvider = { todayIso },
+      ),
+    )
+  }
 
   private data class RepoBundle(
     val foundation: LocalSchoolFoundationRepository,
@@ -158,15 +164,15 @@ class P27FinalIntegrationTest {
   )
 
   @Test
-  fun `full chain migration v1 to v6 preserves P2_1 rows and matches exported schema 6 json exactly`() {
+  fun `full chain migration v1 to v7 preserves P2_1 rows and matches exported schema 7 json exactly`() {
     val schema1File = resolveSchemaFile(1)
-    val schema6File = resolveSchemaFile(6)
+    val schema7File = resolveSchemaFile(7)
     assertTrue("1.json must exist", schema1File.exists())
-    assertTrue("6.json must exist", schema6File.exists())
+    assertTrue("7.json must exist", schema7File.exists())
 
     val db1Obj = JSONObject(schema1File.readText()).getJSONObject("database")
     val v1Entities = db1Obj.getJSONArray("entities")
-    val sqliteFile = tempFolder.newFile("p27_chain_v1_to_v6.db")
+    val sqliteFile = tempFolder.newFile("p27_chain_v1_to_v7.db")
     val rawDb = SQLiteDatabase.openOrCreateDatabase(sqliteFile, null)
     rawDb.execSQL("PRAGMA foreign_keys = ON")
     for (i in 0 until v1Entities.length()) {
@@ -192,7 +198,7 @@ class P27FinalIntegrationTest {
     rawDb.version = 1
     rawDb.close()
 
-    // Upgrade via production chain MIGRATION_1_2 -> ... -> MIGRATION_5_6
+    // Upgrade via production chain MIGRATION_1_2 -> ... -> MIGRATION_6_7
     val upgradedDb = openDiskDb(sqliteFile.absolutePath)
     runBlocking {
       assertEquals("مدرسة السلسلة", upgradedDb.localSchoolDao().getSchoolById("s_chain")?.name)
@@ -201,17 +207,17 @@ class P27FinalIntegrationTest {
       assertEquals(1, upgradedDb.localSchoolDao().countAuditLogs("s_chain"))
     }
 
-    // Compare EVERY table, column (name, type, notNull, pk), and FK/index against exported 6.json
+    // Compare EVERY table, column (name, type, notNull, pk), and FK/index against exported 7.json
     val sqlDb = upgradedDb.openHelper.readableDatabase
-    val db6Obj = JSONObject(schema6File.readText()).getJSONObject("database")
-    val v6Entities = db6Obj.getJSONArray("entities")
-    assertEquals(25, v6Entities.length())
+    val db7Obj = JSONObject(schema7File.readText()).getJSONObject("database")
+    val v6Entities = db7Obj.getJSONArray("entities")
+    assertEquals(26, v6Entities.length())
 
     val actualTables = mutableSetOf<String>()
     sqlDb.query("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'local_%'").use { c ->
       while (c.moveToNext()) actualTables += c.getString(0)
     }
-    assertEquals(25, actualTables.size)
+    assertEquals(26, actualTables.size)
 
     for (i in 0 until v6Entities.length()) {
       val entity = v6Entities.getJSONObject(i)
@@ -265,7 +271,11 @@ class P27FinalIntegrationTest {
     val (schoolId, principalId, _) = seedAll(db)
     val repos = buildRepos(db)
     val profiles = db.localSchoolDao().observeStaffProfiles(schoolId).first()
-    fun profId(role: SchoolRole) = profiles.first { it.roleName == role.name }.id
+    fun profId(role: SchoolRole) = if (role == SchoolRole.TEACHER) {
+      P32TeacherLinksDemoSeeder.TEACHER_1_PROFILE_ID
+    } else {
+      profiles.first { it.roleName == role.name }.id
+    }
 
     val initialStudentsCount = db.studentDao().countStudents(schoolId)
     val initialExamsCount = db.gradesExamsDao().countExams(schoolId)
@@ -276,7 +286,7 @@ class P27FinalIntegrationTest {
       val pid = profId(role)
 
       // 1. SCHOOL_MANAGEMENT VIEW
-      val schoolRes = repos.schoolAdmin.observeSchoolAdminSnapshot(schoolId, role).first()
+      val schoolRes = repos.schoolAdmin.observeSchoolAdminSnapshot(schoolId, role, pid).first()
       assertEquals(
         "SCHOOL_MANAGEMENT VIEW mismatch for $role",
         LocalPermissionPolicy.canViewModule(role, SchoolModule.SCHOOL_MANAGEMENT),
@@ -292,7 +302,7 @@ class P27FinalIntegrationTest {
       )
 
       // 3. STUDENT_MANAGEMENT VIEW
-      val stuRes = repos.students.observeStudents(schoolId, role).first()
+      val stuRes = repos.students.observeStudents(schoolId, role, pid).first()
       assertEquals(
         "STUDENT_MANAGEMENT VIEW mismatch for $role",
         LocalPermissionPolicy.canViewModule(role, SchoolModule.STUDENT_MANAGEMENT),
@@ -300,7 +310,7 @@ class P27FinalIntegrationTest {
       )
 
       // 4. ATTENDANCE_ABSENCE VIEW
-      val attRes = repos.attendance.observeAttendanceRecords(schoolId, role).first()
+      val attRes = repos.attendance.observeAttendanceRecords(schoolId, role, pid).first()
       assertEquals(
         "ATTENDANCE_ABSENCE VIEW mismatch for $role",
         LocalPermissionPolicy.canViewModule(role, SchoolModule.ATTENDANCE_ABSENCE),
@@ -308,7 +318,7 @@ class P27FinalIntegrationTest {
       )
 
       // 5. GRADES_EXAMS VIEW & APPROVE_LOCK
-      val grdRes = repos.grades.observeExams(schoolId, role).first()
+      val grdRes = repos.grades.observeExams(schoolId, role, pid).first()
       assertEquals(
         "GRADES_EXAMS VIEW mismatch for $role",
         LocalPermissionPolicy.canViewModule(role, SchoolModule.GRADES_EXAMS),
@@ -320,13 +330,13 @@ class P27FinalIntegrationTest {
       }
 
       // 6. CALENDAR_TASKS VIEW
-      val calRes = repos.calendar.observeEvents(schoolId, role).first()
+      val calRes = repos.calendar.observeEvents(schoolId, role, pid).first()
       assertEquals(
         "CALENDAR_TASKS VIEW mismatch for $role",
         LocalPermissionPolicy.canViewModule(role, SchoolModule.CALENDAR_TASKS),
         calRes is LocalRepositoryResult.Success,
       )
-      val taskRes = repos.tasks.observeTasks(schoolId, role).first()
+      val taskRes = repos.tasks.observeTasks(schoolId, role, pid).first()
       assertEquals(
         "CALENDAR_TASKS (Tasks) VIEW mismatch for $role",
         LocalPermissionPolicy.canViewModule(role, SchoolModule.CALENDAR_TASKS),
@@ -342,7 +352,7 @@ class P27FinalIntegrationTest {
       }
 
       // 8. EDUCATIONAL_TOOLS VIEW
-      val eduRes = repos.eduTools.observeToolsSnapshot(schoolId, role).first()
+      val eduRes = repos.eduTools.observeToolsSnapshot(schoolId, role, pid).first()
       assertEquals(
         "EDUCATIONAL_TOOLS VIEW mismatch for $role",
         LocalPermissionPolicy.canViewModule(role, SchoolModule.EDUCATIONAL_TOOLS),
@@ -441,7 +451,7 @@ class P27FinalIntegrationTest {
     // Step 3: Record attendance in secA
     assertTrue(
       r1.attendance.recordAttendance(
-        schoolId, SchoolRole.TEACHER, principalId, secA.id, studentId, "2026-12-21", AttendanceStatus.PRESENT, "حضور منتظم",
+        schoolId, SchoolRole.TEACHER, P32TeacherLinksDemoSeeder.TEACHER_2_PROFILE_ID, secA.id, studentId, "2026-12-21", AttendanceStatus.PRESENT, "حضور منتظم",
       ) is LocalRepositoryResult.Success,
     )
 
@@ -452,15 +462,15 @@ class P27FinalIntegrationTest {
 
     // Step 4: Create exam in secB, record grade, lock, reject edit while locked, reopen, edit, re-lock
     val examId = (r1.grades.createExam(
-      schoolId, SchoolRole.TEACHER, principalId, secB.id, subject.id,
+      schoolId, SchoolRole.PRINCIPAL, principalId, secB.id, subject.id,
       "امتحان تكامل P2.7", ExamType.MONTHLY, "2026-12-21", 100.0, 50.0,
     ) as LocalRepositoryResult.Success).data
-    assertTrue(r1.grades.recordOrUpdateStudentGrade(schoolId, SchoolRole.TEACHER, principalId, examId, studentId, 88.0) is LocalRepositoryResult.Success)
-    assertTrue(r1.grades.submitExamForReview(schoolId, SchoolRole.TEACHER, principalId, examId) is LocalRepositoryResult.Success)
+    assertTrue(r1.grades.recordOrUpdateStudentGrade(schoolId, SchoolRole.PRINCIPAL, principalId, examId, studentId, 88.0) is LocalRepositoryResult.Success)
+    assertTrue(r1.grades.submitExamForReview(schoolId, SchoolRole.PRINCIPAL, principalId, examId) is LocalRepositoryResult.Success)
     assertTrue(r1.grades.approveAndLockExam(schoolId, SchoolRole.VICE_PRINCIPAL, principalId, examId) is LocalRepositoryResult.Success)
-    assertTrue(r1.grades.recordOrUpdateStudentGrade(schoolId, SchoolRole.TEACHER, principalId, examId, studentId, 95.0) is LocalRepositoryResult.ValidationError)
+    assertTrue(r1.grades.recordOrUpdateStudentGrade(schoolId, SchoolRole.PRINCIPAL, principalId, examId, studentId, 95.0) is LocalRepositoryResult.ValidationError)
     assertTrue(r1.grades.reopenLockedExam(schoolId, SchoolRole.PRINCIPAL, principalId, examId, "مراجعة درجة الطالب") is LocalRepositoryResult.Success)
-    assertTrue(r1.grades.recordOrUpdateStudentGrade(schoolId, SchoolRole.TEACHER, principalId, examId, studentId, 92.0) is LocalRepositoryResult.Success)
+    assertTrue(r1.grades.recordOrUpdateStudentGrade(schoolId, SchoolRole.PRINCIPAL, principalId, examId, studentId, 92.0) is LocalRepositoryResult.Success)
     assertTrue(r1.grades.approveAndLockExam(schoolId, SchoolRole.PRINCIPAL, principalId, examId) is LocalRepositoryResult.Success)
 
     // Step 5: Create operational school task

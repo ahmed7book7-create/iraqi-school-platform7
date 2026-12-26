@@ -34,10 +34,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import com.iraqischool.platform.R
 import com.iraqischool.platform.ui.FeedbackTone
 import com.iraqischool.platform.ui.UserFeedbackBanner
+import com.iraqischool.platform.ui.theme.AppBorderWidth
+import com.iraqischool.platform.ui.theme.AppComponentSizes
+import com.iraqischool.platform.ui.theme.AppSpacing
+import com.iraqischool.platform.ui.theme.IraqiThemeTokens
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,6 +56,8 @@ fun PlatformTopBar(
         text = title,
         style = MaterialTheme.typography.titleLarge,
         color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
     },
     navigationIcon = {
@@ -63,7 +69,7 @@ fun PlatformTopBar(
           Icon(
             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
             contentDescription = stringResource(R.string.cd_back),
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(AppComponentSizes.iconLg),
           )
         }
       }
@@ -83,25 +89,26 @@ fun FeedbackBannerCard(
 ) {
   AnimatedVisibility(visible = banner != null, modifier = modifier) {
     if (banner == null) return@AnimatedVisibility
+    val status = IraqiThemeTokens.statusColors
     val (bg, fg, icon) = when (banner.tone) {
       FeedbackTone.INFO -> Triple(
-        MaterialTheme.colorScheme.secondaryContainer,
-        MaterialTheme.colorScheme.onSecondaryContainer,
+        status.infoContainer,
+        status.onInfoContainer,
         Icons.Outlined.Info,
       )
       FeedbackTone.SUCCESS -> Triple(
-        MaterialTheme.colorScheme.primaryContainer,
-        MaterialTheme.colorScheme.onPrimaryContainer,
+        status.successContainer,
+        status.onSuccessContainer,
         Icons.Outlined.CheckCircle,
       )
       FeedbackTone.WARNING -> Triple(
-        MaterialTheme.colorScheme.tertiaryContainer,
-        MaterialTheme.colorScheme.onTertiaryContainer,
+        status.warningContainer,
+        status.onWarningContainer,
         Icons.Outlined.WarningAmber,
       )
       FeedbackTone.ERROR -> Triple(
-        MaterialTheme.colorScheme.errorContainer,
-        MaterialTheme.colorScheme.onErrorContainer,
+        status.errorContainer,
+        status.onErrorContainer,
         Icons.Outlined.ErrorOutline,
       )
     }
@@ -110,7 +117,7 @@ fun FeedbackBannerCard(
       color = bg,
       contentColor = fg,
       shape = MaterialTheme.shapes.medium,
-      border = BorderStroke(1.dp, fg.copy(alpha = 0.2f)),
+      border = BorderStroke(AppBorderWidth.hairline, fg.copy(alpha = 0.22f)),
       modifier = Modifier
         .fillMaxWidth()
         .testTag("feedback_banner_${banner.tone.name.lowercase()}"),
@@ -118,16 +125,21 @@ fun FeedbackBannerCard(
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = if (onDismiss != null) 4.dp else 12.dp),
+          .padding(
+            start = AppSpacing.md,
+            top = AppSpacing.itemGap,
+            bottom = AppSpacing.itemGap,
+            end = if (onDismiss != null) AppSpacing.xs else AppSpacing.md,
+          ),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Icon(
           imageVector = icon,
           contentDescription = null,
           tint = fg,
-          modifier = Modifier.size(20.dp),
+          modifier = Modifier.size(AppComponentSizes.iconMd),
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(AppSpacing.itemGap))
         Text(
           text = banner.message,
           style = MaterialTheme.typography.bodyMedium,
@@ -143,7 +155,7 @@ fun FeedbackBannerCard(
               imageVector = Icons.Outlined.Close,
               contentDescription = "إغلاق التنبيه",
               tint = fg,
-              modifier = Modifier.size(18.dp),
+              modifier = Modifier.size(AppComponentSizes.iconMd),
             )
           }
         }
@@ -163,19 +175,19 @@ fun SecurityNoticeCard(
   Surface(
     color = containerColor,
     shape = MaterialTheme.shapes.medium,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    border = BorderStroke(AppBorderWidth.hairline, MaterialTheme.colorScheme.outlineVariant),
     modifier = modifier.fillMaxWidth(),
   ) {
     Row(
-      modifier = Modifier.padding(14.dp),
+      modifier = Modifier.padding(AppSpacing.cardPaddingCompact),
       verticalAlignment = Alignment.Top,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      horizontalArrangement = Arrangement.spacedBy(AppSpacing.itemGap),
     ) {
       Icon(
         imageVector = icon,
         contentDescription = null,
         tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 2.dp).size(18.dp),
+        modifier = Modifier.padding(top = AppSpacing.xxs).size(AppComponentSizes.iconMd),
       )
       Text(
         text = text,
@@ -203,7 +215,12 @@ fun RoleBadgePill(
       text = label,
       style = MaterialTheme.typography.labelMedium,
       fontWeight = FontWeight.SemiBold,
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.padding(
+        horizontal = AppSpacing.badgeHorizontal,
+        vertical = AppSpacing.badgeVertical,
+      ),
     )
   }
 }
@@ -216,7 +233,7 @@ fun SectionHeader(
 ) {
   Column(
     modifier = modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(2.dp),
+    verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs),
   ) {
     Text(
       text = title,

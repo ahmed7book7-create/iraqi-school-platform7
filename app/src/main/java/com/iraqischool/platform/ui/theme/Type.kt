@@ -8,18 +8,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.iraqischool.platform.R
 
+/**
+ * Bundled font audit (P1.2):
+ * - `res/font/cairo.ttf`: 33,672 B, Version 3.130, static Regular ONLY (`OS/2 usWeightClass = 400`,
+ *   no `fvar` table), SIL Open Font License 1.1 (`http://scripts.sil.org/OFL`).
+ * - `res/font/ibm_plex_sans_arabic.ttf`: 54,780 B, Version 1.101, static Regular ONLY
+ *   (`OS/2 usWeightClass = 400`, no `fvar` table), SIL Open Font License 1.1 (`http://scripts.sil.org/OFL`).
+ *
+ * Truthful mapping: each [FontFamily] declares only [FontWeight.Normal] matching the real bundled
+ * asset instead of aliasing one Regular file to four weights. To enable true optical weights
+ * (Medium 500, SemiBold 600, Bold 700), add official SIL OFL 1.1 static TTF files from the
+ * upstream Google Fonts repositories (`google/fonts` -> `ofl/cairo`, `ofl/ibmplexsansarabic`)
+ * in a dedicated verified asset step.
+ */
 val CairoFontFamily = FontFamily(
   Font(R.font.cairo, FontWeight.Normal),
-  Font(R.font.cairo, FontWeight.Medium),
-  Font(R.font.cairo, FontWeight.SemiBold),
-  Font(R.font.cairo, FontWeight.Bold),
 )
 
 val IbmPlexArabicFontFamily = FontFamily(
   Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal),
-  Font(R.font.ibm_plex_sans_arabic, FontWeight.Medium),
-  Font(R.font.ibm_plex_sans_arabic, FontWeight.SemiBold),
-  Font(R.font.ibm_plex_sans_arabic, FontWeight.Bold),
 )
 
 val Typography = Typography(
@@ -30,18 +37,32 @@ val Typography = Typography(
     lineHeight = 46.sp,
     letterSpacing = 0.sp,
   ),
+  displayMedium = TextStyle(
+    fontFamily = CairoFontFamily,
+    fontWeight = FontWeight.Bold,
+    fontSize = 32.sp,
+    lineHeight = 42.sp,
+    letterSpacing = 0.sp,
+  ),
+  displaySmall = TextStyle(
+    fontFamily = CairoFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 28.sp,
+    lineHeight = 38.sp,
+    letterSpacing = 0.sp,
+  ),
   headlineLarge = TextStyle(
     fontFamily = CairoFontFamily,
     fontWeight = FontWeight.Bold,
-    fontSize = 28.sp,
-    lineHeight = 38.sp,
+    fontSize = 26.sp,
+    lineHeight = 36.sp,
     letterSpacing = 0.sp,
   ),
   headlineMedium = TextStyle(
     fontFamily = CairoFontFamily,
     fontWeight = FontWeight.SemiBold,
-    fontSize = 23.sp,
-    lineHeight = 32.sp,
+    fontSize = 22.sp,
+    lineHeight = 31.sp,
     letterSpacing = 0.sp,
   ),
   headlineSmall = TextStyle(
@@ -111,7 +132,7 @@ val Typography = Typography(
     fontFamily = IbmPlexArabicFontFamily,
     fontWeight = FontWeight.Medium,
     fontSize = 11.sp,
-    lineHeight = 14.sp,
+    lineHeight = 15.sp,
     letterSpacing = 0.sp,
   ),
 )
