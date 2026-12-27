@@ -93,6 +93,7 @@ class LocalSessionManager(
 
   companion object {
     const val DEMO_MODE_DISCLAIMER_AR = "وضع محلي تجريبي — ليس مصادقة خادمية آمنة"
+    const val LOCAL_MODE_DISCLOSURE_AR = "وضع محلي على هذا الجهاز — لا يستخدم مصادقة خادمية آمنة"
 
     val KEY_ACTIVE_ROLE = stringPreferencesKey("local_active_role")
     val KEY_ACTIVE_PROFILE_ID = stringPreferencesKey("local_active_profile_id")

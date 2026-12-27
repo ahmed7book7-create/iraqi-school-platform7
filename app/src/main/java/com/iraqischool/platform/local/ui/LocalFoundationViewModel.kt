@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 data class LocalFoundationUiState(
   val isLoading: Boolean = true,
-  val demoDisclaimerAr: String = LocalSessionManager.DEMO_MODE_DISCLAIMER_AR,
+  val demoDisclaimerAr: String = LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR,
   val school: LocalSchoolInfo? = null,
   val academicYears: List<LocalAcademicYear> = emptyList(),
   val roleProfiles: List<LocalRoleProfile> = emptyList(),

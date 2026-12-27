@@ -23,8 +23,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Block
@@ -85,6 +83,7 @@ import com.iraqischool.platform.local.ui.ConfirmDeleteDialog
 import com.iraqischool.platform.local.ui.DeleteWarningTone
 import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
 import com.iraqischool.platform.ui.arabicLabel
+import com.iraqischool.platform.ui.components.AppIcons
 import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
 import com.iraqischool.platform.ui.components.GamifiedEmptyState
@@ -183,7 +182,7 @@ fun CalendarTasksScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.itemGap),
           ) {
-            item { PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR) }
+            item { PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR) }
             item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
 
             if (state.deniedMessageAr != null) {
@@ -763,13 +762,13 @@ private fun CalendarToolbar(
     }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
       IconButton(onClick = { onShift(-1) }, modifier = Modifier.testTag("calendar_prev")) {
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "الفترة السابقة")
+        Icon(AppIcons.previousPeriod, contentDescription = "الفترة السابقة")
       }
       val heading = when (state.viewMode) {
         CalendarViewMode.MONTH -> CalendarDateUtils.monthTitleArOrNull(state.anchorDateIso) ?: "تاريخ غير صالح"
         CalendarViewMode.WEEK -> {
           val range = CalendarDateUtils.weekRangeSatFirstOrNull(state.anchorDateIso)
-          if (range != null) "${range.first} ← ${range.second}" else "تاريخ غير صالح"
+          if (range != null) "${range.first} – ${range.second}" else "تاريخ غير صالح"
         }
         CalendarViewMode.DAY -> CalendarDateUtils.dayTitleArOrNull(state.anchorDateIso) ?: "تاريخ غير صالح"
       }
@@ -781,7 +780,7 @@ private fun CalendarToolbar(
           .testTag("calendar_today"),
       ) { Text("اليوم") }
       IconButton(onClick = { onShift(1) }, modifier = Modifier.testTag("calendar_next")) {
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "الفترة التالية")
+        Icon(AppIcons.nextPeriod, contentDescription = "الفترة التالية")
       }
     }
   }

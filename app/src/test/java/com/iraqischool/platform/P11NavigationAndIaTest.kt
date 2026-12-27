@@ -258,7 +258,7 @@ class P11NavigationAndIaTest {
     composeRule.onAllNodesWithText("DraftDatabase", substring = true).assertCountEquals(0)
     composeRule.onAllNodesWithText("MIGRATION_1_2", substring = true).assertCountEquals(0)
 
-    composeRule.onNodeWithTag("system_tab_demo_settings").performClick()
+    composeRule.onNodeWithTag("system_tab_diagnostics").performClick()
     composeRule.waitForIdle()
     composeRule.onAllNodesWithText("DraftDatabase", substring = true).assertCountEquals(0)
     composeRule.onNodeWithTag("local_system_list").performScrollToNode(hasTestTag("system_diagnostics_toggle"))

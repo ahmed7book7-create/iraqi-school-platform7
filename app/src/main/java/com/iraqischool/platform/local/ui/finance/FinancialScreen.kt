@@ -66,6 +66,7 @@ import com.iraqischool.platform.local.model.VoucherType
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
 import com.iraqischool.platform.ui.arabicLabel
+import com.iraqischool.platform.ui.components.AppIcons
 import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
 import com.iraqischool.platform.ui.components.GamifiedEmptyState
@@ -303,7 +304,7 @@ fun FinancialScreen(
             modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR)
+            PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR)
             SecurityNoticeCard(icon = Icons.Outlined.Lock, text = state.deniedMessageAr)
             OutlinedButton(
               onClick = onBackClick,
@@ -329,7 +330,7 @@ fun FinancialScreen(
               contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              item { PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR) }
+              item { PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR) }
               item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
               item {
                 SecurityNoticeCard(
@@ -408,7 +409,7 @@ fun FinancialScreen(
                     DomainSectionHeader(
                       title = "الفواتير والأقساط",
                       domainPalette = domain,
-                      icon = Icons.Outlined.ReceiptLong,
+                      icon = AppIcons.receipt,
                       trailingCountLabel = "${state.filteredInvoices.size} فاتورة",
                     )
                   }
@@ -421,7 +422,7 @@ fun FinancialScreen(
                         } else {
                           "ابدأ بإصدار أول فاتورة أو قسط دراسي للطلاب."
                         },
-                        icon = Icons.Outlined.ReceiptLong,
+                        icon = AppIcons.receipt,
                         domainPalette = domain,
                         actionLabel = when {
                           hasInvoiceFilters -> "مسح التصفية"

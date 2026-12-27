@@ -9,25 +9,74 @@ import androidx.compose.ui.unit.sp
 import com.iraqischool.platform.R
 
 /**
- * Bundled font audit (P1.2):
- * - `res/font/cairo.ttf`: 33,672 B, Version 3.130, static Regular ONLY (`OS/2 usWeightClass = 400`,
- *   no `fvar` table), SIL Open Font License 1.1 (`http://scripts.sil.org/OFL`).
- * - `res/font/ibm_plex_sans_arabic.ttf`: 54,780 B, Version 1.101, static Regular ONLY
- *   (`OS/2 usWeightClass = 400`, no `fvar` table), SIL Open Font License 1.1 (`http://scripts.sil.org/OFL`).
+ * Bundled font audit (C2 — verified OpenType `OS/2` + `cmap` Arabic U+0627 + `fvar = false`):
+ * - `res/font/cairo*.ttf` (4 static Arabic+Latin weights, 822 glyphs each, SIL OFL 1.1):
+ *   - `cairo.ttf`: 91,500 B (`usWeightClass = 400`, Regular)
+ *   - `cairo_medium.ttf`: 91,676 B (`usWeightClass = 500`, Medium)
+ *   - `cairo_semibold.ttf`: 91,724 B (`usWeightClass = 600`, SemiBold)
+ *   - `cairo_bold.ttf`: 91,664 B (`usWeightClass = 700`, Bold)
+ * - `res/font/ibm_plex_sans_arabic*.ttf` (4 static Arabic+Latin weights, 1,664–1,669 glyphs each, SIL OFL 1.1):
+ *   - `ibm_plex_sans_arabic.ttf`: 219,592 B (`usWeightClass = 400`, Regular)
+ *   - `ibm_plex_sans_arabic_medium.ttf`: 224,816 B (`usWeightClass = 500`, Medium)
+ *   - `ibm_plex_sans_arabic_semibold.ttf`: 227,276 B (`usWeightClass = 600`, SemiBold)
+ *   - `ibm_plex_sans_arabic_bold.ttf`: 229,352 B (`usWeightClass = 700`, Bold)
  *
- * Truthful mapping: each [FontFamily] declares only [FontWeight.Normal] matching the real bundled
- * asset instead of aliasing one Regular file to four weights. To enable true optical weights
- * (Medium 500, SemiBold 600, Bold 700), add official SIL OFL 1.1 static TTF files from the
- * upstream Google Fonts repositories (`google/fonts` -> `ofl/cairo`, `ofl/ibmplexsansarabic`)
- * in a dedicated verified asset step.
+ * Replaces the previous subsetted Regular-only files (255/263 glyphs, no Arabic `U+0627`),
+ * eliminating both system-font Arabic fallback and faux-bold synthesis.
  */
 val CairoFontFamily = FontFamily(
   Font(R.font.cairo, FontWeight.Normal),
+  Font(R.font.cairo_medium, FontWeight.Medium),
+  Font(R.font.cairo_semibold, FontWeight.SemiBold),
+  Font(R.font.cairo_bold, FontWeight.Bold),
 )
 
 val IbmPlexArabicFontFamily = FontFamily(
   Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal),
+  Font(R.font.ibm_plex_sans_arabic_medium, FontWeight.Medium),
+  Font(R.font.ibm_plex_sans_arabic_semibold, FontWeight.SemiBold),
+  Font(R.font.ibm_plex_sans_arabic_bold, FontWeight.Bold),
 )
+
+/**
+ * Applies tabular numerals (`tnum`) so dates, grades, counts, and financial figures
+ * align cleanly in columns and KPI rows across RTL and LTR contexts.
+ */
+fun TextStyle.withTabularNums(): TextStyle = copy(fontFeatureSettings = "tnum")
+
+/**
+ * Dedicated numeric styles derived from [IbmPlexArabicFontFamily] with tabular numerals.
+ */
+object AppNumericTypography {
+  val kpiLarge: TextStyle = TextStyle(
+    fontFamily = CairoFontFamily,
+    fontWeight = FontWeight.Bold,
+    fontSize = 26.sp,
+    lineHeight = 34.sp,
+    fontFeatureSettings = "tnum",
+  )
+  val kpiMedium: TextStyle = TextStyle(
+    fontFamily = CairoFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 20.sp,
+    lineHeight = 28.sp,
+    fontFeatureSettings = "tnum",
+  )
+  val tableCell: TextStyle = TextStyle(
+    fontFamily = IbmPlexArabicFontFamily,
+    fontWeight = FontWeight.Medium,
+    fontSize = 14.sp,
+    lineHeight = 20.sp,
+    fontFeatureSettings = "tnum",
+  )
+  val dateChip: TextStyle = TextStyle(
+    fontFamily = IbmPlexArabicFontFamily,
+    fontWeight = FontWeight.Medium,
+    fontSize = 12.sp,
+    lineHeight = 16.sp,
+    fontFeatureSettings = "tnum",
+  )
+}
 
 val Typography = Typography(
   displayLarge = TextStyle(

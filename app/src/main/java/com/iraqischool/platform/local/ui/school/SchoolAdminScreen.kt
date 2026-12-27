@@ -332,7 +332,7 @@ fun SchoolAdminScreen(
     ) {
       Column(modifier = Modifier.fillMaxSize().widthIn(max = 680.dp)) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR)
+          PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR)
           FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner)
         }
         SecondaryTabRow(selectedTabIndex = tabIndex) {

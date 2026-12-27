@@ -108,7 +108,7 @@ fun WelcomeSignInScreen(
             verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             RoleBadgePill(
-              label = "النسخة التجريبية • P1.5",
+              label = "منصة المدرسة • إصدار محلي",
               containerColor = MaterialTheme.colorScheme.tertiaryContainer,
               contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
             )

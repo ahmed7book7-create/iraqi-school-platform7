@@ -114,7 +114,14 @@ object AppComponentSizes {
   val progressRingMd: Dp = 76.dp
   val progressRingLg: Dp = 96.dp
   val contentMaxWidth: Dp = 680.dp
+  val dialogMaxWidth: Dp = 520.dp
   val emptyStateIcon: Dp = 40.dp
+  val searchFieldMinHeight: Dp = 48.dp
+  val chipMinHeight: Dp = 48.dp
+  val chipVisualHeight: Dp = 36.dp
+  val bottomNavMinHeight: Dp = 64.dp
+  val sheetDragHandleWidth: Dp = 36.dp
+  val sheetDragHandleHeight: Dp = 4.dp
 }
 
 /**

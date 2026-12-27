@@ -108,33 +108,7 @@ private fun buildRoleKpis(snapshot: LocalDashboardSnapshot): List<LiveKpiCardDat
 
   when (role) {
     SchoolRole.PRINCIPAL -> {
-      snapshot.people?.activeStudents?.let { count ->
-        addIfAllowed(
-          LiveKpiCardData(
-            id = "students",
-            label = "الطلاب النشطون",
-            value = count.toString(),
-            supportingText = "إجمالي الطلبة غير المؤرشفين",
-            tone = StatusTone.INFO,
-            domainCategory = ModuleCategory.ACADEMIC_SCHOOL,
-            targetRequest = LocalModuleRequest(SchoolModule.STUDENT_MANAGEMENT),
-          ),
-        )
-      }
-      snapshot.people?.activeTeachers?.let { count ->
-        val unassigned = snapshot.people.unassignedActiveTeachers ?: 0
-        addIfAllowed(
-          LiveKpiCardData(
-            id = "teachers",
-            label = "المعلمون النشطون",
-            value = count.toString(),
-            supportingText = if (unassigned > 0) "$unassigned بدون إسناد" else "الجميع مسنَد",
-            tone = if (unassigned > 0) StatusTone.WARNING else StatusTone.SUCCESS,
-            domainCategory = ModuleCategory.ACADEMIC_SCHOOL,
-            targetRequest = LocalModuleRequest(SchoolModule.TEACHER_MANAGEMENT),
-          ),
-        )
-      }
+      // C3 Decision Center: cap executive KPI grid at 4 highest-signal metrics (teachers covered in progress card).
       snapshot.attendance?.let { att ->
         val (value, note) = formatAttendanceKpi(att)
         addIfAllowed(
@@ -296,9 +270,9 @@ private fun buildRoleKpis(snapshot: LocalDashboardSnapshot): List<LiveKpiCardDat
         addIfAllowed(
           LiveKpiCardData(
             id = "tasks",
-            label = "المهام المفتوحة بالمدرسة",
+            label = "المهام المفتوحة (نطاق المدرسة)",
             value = tk.openTasks.toString(),
-            supportingText = if (tk.overdueTasks > 0) "${tk.overdueTasks} متأخرة (نطاق المدرسة)" else "فعاليات قادمة: ${tk.activeUpcomingEvents}",
+            supportingText = if (tk.overdueTasks > 0) "${tk.overdueTasks} متأخرة على مستوى المدرسة" else "فعاليات المدرسة: ${tk.activeUpcomingEvents}",
             tone = if (tk.overdueTasks > 0) StatusTone.WARNING else StatusTone.NEUTRAL,
             domainCategory = ModuleCategory.DAILY_FOLLOWUP_CALENDAR,
             targetRequest = LocalModuleRequest(SchoolModule.CALENDAR_TASKS, initialTabIndex = 1),
@@ -461,9 +435,9 @@ private fun buildRoleKpis(snapshot: LocalDashboardSnapshot): List<LiveKpiCardDat
         addIfAllowed(
           LiveKpiCardData(
             id = "tasks",
-            label = "المهام التشغيلية بالمدرسة",
+            label = "المهام التشغيلية (نطاق المدرسة)",
             value = tk.openTasks.toString(),
-            supportingText = if (tk.overdueTasks > 0) "${tk.overdueTasks} متأخرة" else "لا توجد متأخرة",
+            supportingText = if (tk.overdueTasks > 0) "${tk.overdueTasks} متأخرة على مستوى المدرسة" else "إجمالي مفتوح بالمدرسة",
             tone = if (tk.overdueTasks > 0) StatusTone.WARNING else StatusTone.NEUTRAL,
             domainCategory = ModuleCategory.DAILY_FOLLOWUP_CALENDAR,
             targetRequest = LocalModuleRequest(SchoolModule.CALENDAR_TASKS, initialTabIndex = 1),
@@ -485,6 +459,7 @@ fun LocalHomeTab(
   onDismissBanner: () -> Unit,
   onOpenModuleRequest: ((LocalModuleRequest) -> Unit)? = null,
   onRetryDashboard: () -> Unit = {},
+  workspaceSubtitle: String? = null,
 ) {
   val school = state.school ?: return
   val activeRole = state.activeSession.activeRole
@@ -517,6 +492,7 @@ fun LocalHomeTab(
         activeRole = activeRole,
         activeProfile = state.activeProfile,
         currentYearLabel = currentYear?.label,
+        workspaceSubtitle = workspaceSubtitle,
         trailing = readySnapshot?.let { snap ->
           { HeroTrailingVisual(snapshot = snap) }
         },
@@ -561,13 +537,21 @@ fun LocalHomeTab(
             )
           }
         } else {
+          val priorities = buildTodayPriorities(snapshot)
           val kpis = buildRoleKpis(snapshot)
           val seals = computeProvableSeals(snapshot)
 
           item {
+            TodayPrioritiesSection(
+              priorities = priorities,
+              onPriorityClick = { item -> navigateToRequest(item.targetRequest) },
+            )
+          }
+
+          item {
             SectionHeader(
-              title = "مؤشرات المتابعة لدور «${activeRole.arabicLabel()}»",
-              subtitle = "أرقام حية من قاعدة البيانات المحلية وفق صلاحياتك • ${snapshot.todayIso}",
+              title = "ملخص الحالة المهمة",
+              subtitle = "مؤشرات حية مخصّصة لدور «${activeRole.arabicLabel()}» • ${snapshot.todayIso}",
             )
           }
 
@@ -679,20 +663,16 @@ fun LocalHomeTab(
     if (shortcuts.isNotEmpty()) {
       item {
         SectionHeader(
-          title = "اختصارات العمل اليومي",
-          subtitle = "وصول سريع لأكثر المهام ارتباطاً بدورك الحالي.",
+          title = "إجراءات سريعة",
+          subtitle = "وصول مباشر لأكثر مهام دورك استخداماً.",
         )
       }
       item {
-        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
-          shortcuts.forEach { spec ->
-            DashboardShortcutCard(
-              spec = spec,
-              testTag = quickOpenTestTag(spec.module),
-              onClick = { navigateToRequest(LocalModuleRequest(spec.module)) },
-            )
-          }
-        }
+        CompactQuickActionsGrid(
+          shortcuts = shortcuts,
+          testTagForModule = ::quickOpenTestTag,
+          onClick = { module -> navigateToRequest(LocalModuleRequest(module)) },
+        )
       }
     }
 

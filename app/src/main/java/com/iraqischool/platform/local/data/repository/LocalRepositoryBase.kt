@@ -3,12 +3,17 @@ package com.iraqischool.platform.local.data.repository
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteException
 import android.util.Log
+import androidx.room.RoomDatabase
+import androidx.room.withTransaction
 import com.iraqischool.platform.core.model.SchoolRole
 import com.iraqischool.platform.local.model.LocalAccessDecision
 import com.iraqischool.platform.local.model.ModuleAction
 import com.iraqischool.platform.local.model.SchoolModule
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
 import kotlinx.coroutines.CancellationException
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
 
 /**
  * Standardized outcome wrapper for all P2.1+ Local-First repositories.
@@ -125,3 +130,44 @@ interface LocalAuthorizationGuard {
 }
 
 object DefaultLocalAuthorizationGuard : LocalAuthorizationGuard
+
+/**
+ * Type-safe transaction boundary for repositories requiring atomic multi-table mutations
+ * without coupling repository constructors directly to [RoomDatabase].
+ */
+interface LocalTransactionRunner {
+  suspend fun <T> run(block: suspend () -> T): T
+}
+
+object DirectLocalTransactionRunner : LocalTransactionRunner {
+  override suspend fun <T> run(block: suspend () -> T): T = block()
+}
+
+class RoomLocalTransactionRunner(
+  private val database: RoomDatabase,
+) : LocalTransactionRunner {
+  override suspend fun <T> run(block: suspend () -> T): T =
+    database.withTransaction { block() }
+}
+
+internal fun epochMsToUtcIsoDate(epochMs: Long): String {
+  val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+  cal.timeInMillis = epochMs
+  val year = cal.get(Calendar.YEAR)
+  val month = cal.get(Calendar.MONTH) + 1
+  val day = cal.get(Calendar.DAY_OF_MONTH)
+  return String.format(Locale.ROOT, "%04d-%02d-%02d", year, month, day)
+}
+
+internal fun containsSensitiveStudentText(
+  candidate: String?,
+  sensitiveValues: List<String>,
+): Boolean {
+  val clean = candidate?.trim().orEmpty()
+  if (clean.isEmpty()) return false
+  val normalizedCandidate = clean.lowercase(Locale.ROOT)
+  return sensitiveValues.any { raw ->
+    val token = raw.trim()
+    token.length >= 4 && normalizedCandidate.contains(token.lowercase(Locale.ROOT))
+  }
+}

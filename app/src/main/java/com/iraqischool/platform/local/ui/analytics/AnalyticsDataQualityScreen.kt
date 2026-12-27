@@ -84,7 +84,7 @@ fun AnalyticsDataQualityScreen(
             modifier = Modifier.fillMaxSize().widthIn(max = 640.dp).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR)
+            PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR)
             SecurityNoticeCard(
               icon = Icons.Outlined.Lock,
               text = state.deniedMessageAr,
@@ -100,7 +100,7 @@ fun AnalyticsDataQualityScreen(
             modifier = Modifier.fillMaxSize().widthIn(max = 640.dp).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR)
+            PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR)
             FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner)
             StandardErrorState(
               title = "تعذّر تحميل بيانات التحليلات",
@@ -130,7 +130,7 @@ fun AnalyticsDataQualityScreen(
               contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              item { PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR) }
+              item { PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR) }
               item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
 
               item {
@@ -423,7 +423,7 @@ private fun QualityScoreHeaderCard(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       Text(
-        "السجلات التجريبية: $demoCount • السجلات التشغيلية المضافة يدوياً: $operationalCount",
+        "السجلات الأولية الجاهزة: $demoCount • السجلات التشغيلية المضافة يدوياً: $operationalCount",
         style = MaterialTheme.typography.bodySmall,
         fontWeight = FontWeight.Medium,
       )

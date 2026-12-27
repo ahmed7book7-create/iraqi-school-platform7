@@ -156,7 +156,7 @@ fun GradesExamsScreen(
           Modifier.padding(horizontal = AppSpacing.screenHorizontal, vertical = AppSpacing.sm),
           verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
         ) {
-          PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR)
+          PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR)
           FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner)
         }
         if (state.isLoading) {

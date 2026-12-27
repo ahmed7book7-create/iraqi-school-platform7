@@ -47,6 +47,7 @@ private val DarkColorScheme = darkColorScheme(
   onError = OnErrorDark,
   errorContainer = ErrorContainerDark,
   onErrorContainer = OnErrorContainerDark,
+  scrim = ScrimDark,
 )
 
 private val CalmDarkColorScheme = DarkColorScheme.copy(
@@ -89,6 +90,7 @@ private val LightColorScheme = lightColorScheme(
   onError = OnErrorLight,
   errorContainer = ErrorContainerLight,
   onErrorContainer = OnErrorContainerLight,
+  scrim = ScrimLight,
 )
 
 private val CalmLightColorScheme = LightColorScheme.copy(

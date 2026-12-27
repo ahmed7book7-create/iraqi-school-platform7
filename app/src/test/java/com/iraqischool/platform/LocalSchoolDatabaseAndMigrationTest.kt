@@ -726,27 +726,27 @@ class LocalSchoolDatabaseAndMigrationTest {
       tableNames,
     )
 
-    val v8File = tempFolder.newFile("future_version_v8.db")
-    val v8Raw = SQLiteDatabase.openOrCreateDatabase(v8File, null)
-    v8Raw.execSQL("CREATE TABLE future_table (id TEXT PRIMARY KEY)")
-    v8Raw.execSQL("INSERT INTO future_table VALUES ('keep_v8')")
-    v8Raw.version = 8
-    v8Raw.close()
+    val v9File = tempFolder.newFile("future_version_v9.db")
+    val v9Raw = SQLiteDatabase.openOrCreateDatabase(v9File, null)
+    v9Raw.execSQL("CREATE TABLE future_table (id TEXT PRIMARY KEY)")
+    v9Raw.execSQL("INSERT INTO future_table VALUES ('keep_v9')")
+    v9Raw.version = 9
+    v9Raw.close()
 
-    val mismatchDb = openDiskDb(v8File.absolutePath)
+    val mismatchDb = openDiskDb(v9File.absolutePath)
     try {
       runBlocking { mismatchDb.localSchoolDao().countSchools() }
-      fail("Opening a v8 DB with v7 LocalSchoolDatabase without migration must throw instead of destructively wiping data")
+      fail("Opening a v9 DB with v8 LocalSchoolDatabase without migration must throw instead of destructively wiping data")
     } catch (_: IllegalStateException) {
       // Expected: NO fallbackToDestructiveMigration() configured
     } finally {
       if (mismatchDb.isOpen) mismatchDb.close()
     }
 
-    val checkRaw = SQLiteDatabase.openDatabase(v8File.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+    val checkRaw = SQLiteDatabase.openDatabase(v9File.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
     checkRaw.rawQuery("SELECT id FROM future_table", null).use { c ->
       assertTrue(c.moveToFirst())
-      assertEquals("keep_v8", c.getString(0))
+      assertEquals("keep_v9", c.getString(0))
     }
     checkRaw.close()
   }

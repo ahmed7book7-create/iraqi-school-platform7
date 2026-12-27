@@ -63,6 +63,7 @@ import com.iraqischool.platform.local.ui.ConfirmDeleteDialog
 import com.iraqischool.platform.local.ui.DeleteWarningTone
 import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
 import com.iraqischool.platform.ui.arabicLabel
+import com.iraqischool.platform.ui.components.AppIcons
 import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
 import com.iraqischool.platform.ui.components.GamifiedEmptyState
@@ -287,7 +288,7 @@ fun EducationalToolsScreen(
             modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR)
+            PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR)
             SecurityNoticeCard(icon = Icons.Outlined.Lock, text = state.deniedMessageAr)
             OutlinedButton(
               onClick = onBackClick,
@@ -313,7 +314,7 @@ fun EducationalToolsScreen(
               contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              item { PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR) }
+              item { PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR) }
               item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
               item {
                 OutlinedTextField(
@@ -358,7 +359,7 @@ fun EducationalToolsScreen(
                     DomainSectionHeader(
                       title = "خطط الدروس",
                       domainPalette = domain,
-                      icon = Icons.Outlined.MenuBook,
+                      icon = AppIcons.lessonBook,
                       trailingCountLabel = "${state.filteredPlans.size} خطة",
                     )
                   }
@@ -371,7 +372,7 @@ fun EducationalToolsScreen(
                         } else {
                           "أنشئ خطة درس جديدة لتوثيق الأهداف والأنشطة والواجبات."
                         },
-                        icon = Icons.Outlined.MenuBook,
+                        icon = AppIcons.lessonBook,
                         domainPalette = domain,
                         actionLabel = when {
                           hasPlanFilters -> "مسح التصفية"

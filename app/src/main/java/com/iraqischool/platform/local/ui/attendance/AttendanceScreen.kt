@@ -186,7 +186,7 @@ fun AttendanceScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(AppSpacing.itemGap),
       ) {
-        item { PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR) }
+        item { PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR) }
         item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
 
         if (state.isLoading) {

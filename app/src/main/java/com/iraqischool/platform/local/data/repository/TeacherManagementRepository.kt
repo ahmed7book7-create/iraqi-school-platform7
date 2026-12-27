@@ -266,7 +266,11 @@ class TeacherManagementRepository(
     }
     return runSafeDbWrite(
       operation = "assignTeacherToSectionSubject",
-      onConstraint = { LocalRepositoryResult.ValidationError("هذا الإسناد مسجل مسبقاً للمعلم نفسه والشعبة والمادة.") },
+      onConstraint = {
+        LocalRepositoryResult.ValidationError(
+          "يوجد معلم مسؤول مسند مسبقاً لهذه المادة والشعبة في هذا العام الدراسي.",
+        )
+      },
     ) {
       val year = schoolDao.getAcademicYearById(schoolId, academicYearId)
         ?: return@runSafeDbWrite LocalRepositoryResult.ValidationError("العام الدراسي المحدد لا ينتمي إلى هذه المدرسة.")

@@ -66,6 +66,7 @@ import com.iraqischool.platform.ui.FeedbackTone
 import com.iraqischool.platform.ui.ManageInvitesState
 import com.iraqischool.platform.ui.UserFeedbackBanner
 import com.iraqischool.platform.ui.arabicLabel
+import com.iraqischool.platform.ui.components.AppIcons
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
 import com.iraqischool.platform.ui.components.PlatformTopBar
 import com.iraqischool.platform.ui.components.RoleBadgePill
@@ -465,7 +466,7 @@ fun ManageInvitesScreen(
                     Text("جارٍ الإرسال للخادم…")
                   } else {
                     Icon(
-                      imageVector = Icons.Outlined.Send,
+                      imageVector = AppIcons.send,
                       contentDescription = null,
                       modifier = Modifier.size(18.dp),
                     )

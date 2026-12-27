@@ -83,7 +83,7 @@ fun PersistentDemoDisclaimerBanner(
     ) {
       Icon(
         imageVector = Icons.Outlined.WarningAmber,
-        contentDescription = "تنبيه وضع محلي تجريبي",
+        contentDescription = "تنبيه وضع محلي بدون مصادقة خادمية",
         tint = status.warning,
         modifier = Modifier.size(AppComponentSizes.iconSm),
       )
@@ -138,6 +138,7 @@ fun LocalSchoolHeaderCard(
   activeProfile: LocalRoleProfile?,
   currentYearLabel: String?,
   modifier: Modifier = Modifier,
+  workspaceSubtitle: String? = null,
   trailing: (@Composable () -> Unit)? = null,
 ) {
   val experienceMode = IraqiThemeTokens.experienceMode
@@ -263,7 +264,7 @@ fun LocalSchoolHeaderCard(
           }
         }
         Text(
-          text = "المستخدم النشط: ${activeProfile?.displayName ?: activeRole.arabicLabel()}",
+          text = workspaceSubtitle ?: "المستخدم النشط: ${activeProfile?.displayName ?: activeRole.arabicLabel()}",
           style = MaterialTheme.typography.labelMedium,
           color = onHeroColor.copy(alpha = 0.92f),
           maxLines = 1,

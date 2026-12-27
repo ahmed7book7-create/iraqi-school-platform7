@@ -1,17 +1,26 @@
 package com.iraqischool.platform.local.data.repository
 
 import com.iraqischool.platform.core.model.SchoolRole
+import com.iraqischool.platform.local.data.db.AcademicChangeLogDao
+import com.iraqischool.platform.local.data.db.LocalAcademicChangeLogEntity
 import com.iraqischool.platform.local.data.db.LocalAuditLogEntity
 import com.iraqischool.platform.local.data.db.LocalSchoolDao
+import com.iraqischool.platform.local.data.db.LocalStudentEnrollmentEntity
 import com.iraqischool.platform.local.data.db.LocalStudentEntity
 import com.iraqischool.platform.local.data.db.SchoolStructureDao
 import com.iraqischool.platform.local.data.db.StudentDao
+import com.iraqischool.platform.local.data.db.StudentEnrollmentDao
 import com.iraqischool.platform.local.model.LocalAccessDecision
+import com.iraqischool.platform.local.model.LocalDateValidator
 import com.iraqischool.platform.local.model.ModuleAction
 import com.iraqischool.platform.local.model.SchoolModule
 import com.iraqischool.platform.local.model.StudentEnrollmentStatus
 import com.iraqischool.platform.local.model.StudentGender
 import com.iraqischool.platform.local.model.StudentModel
+import com.iraqischool.platform.local.model.academicprofile.AcademicChangeEventType
+import com.iraqischool.platform.local.model.academicprofile.AcademicChangeVisibilityScope
+import com.iraqischool.platform.local.model.academicprofile.EnrollmentRecordStatus
+import com.iraqischool.platform.local.model.academicprofile.EnrollmentTransitionAction
 import com.iraqischool.platform.local.security.TeacherScope
 import com.iraqischool.platform.local.security.TeacherScopeResolver
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +42,9 @@ class StudentManagementRepository(
   private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
   private val idGenerator: () -> String = { UUID.randomUUID().toString() },
   private val teacherScopeResolver: TeacherScopeResolver? = null,
+  private val enrollmentDao: StudentEnrollmentDao? = null,
+  private val changeLogDao: AcademicChangeLogDao? = null,
+  private val transactionRunner: LocalTransactionRunner = DirectLocalTransactionRunner,
 ) : StudentManagementRepositoryContract {
 
   fun observeStudents(
@@ -159,68 +171,122 @@ class StudentManagementRepository(
     notes: String,
     expectedGradeLevelId: String? = null,
     expectedAcademicYearId: String? = null,
+    effectiveDateIso: String? = null,
   ): LocalRepositoryResult<String> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.CREATE)?.let { return it }
     val cleanCode = studentCode.trim().uppercase(Locale.ROOT)
     val cleanName = fullName.trim()
     val cleanGuardian = guardianName.trim()
+    val cleanEffectiveDate = effectiveDateIso?.trim()?.takeIf { it.isNotEmpty() }
     if (cleanCode.length < 2) return LocalRepositoryResult.ValidationError("الرقم المدرسي للطالب مطلوب.")
     if (cleanName.length < 3) return LocalRepositoryResult.ValidationError("اسم الطالب يجب أن لا يقل عن 3 أحرف.")
     if (cleanGuardian.length < 2) return LocalRepositoryResult.ValidationError("اسم ولي الأمر مطلوب.")
+    if (cleanEffectiveDate != null && !LocalDateValidator.isValidIsoDate(cleanEffectiveDate)) {
+      return LocalRepositoryResult.ValidationError("تاريخ بدء القيد غير صالح. استخدم YYYY-MM-DD.")
+    }
 
-    return runSafeDbWrite(
+    val result = runSafeDbWrite(
       operation = "createStudent",
       onConstraint = { LocalRepositoryResult.ValidationError("الرقم المدرسي «$cleanCode» مستخدم لطالب آخر.") },
     ) {
-      val section = structureDao.getSectionById(schoolId, sectionId)
-        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الشعبة المحددة غير موجودة.")
-      if (section.isArchived) {
-        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن تسجيل طالب في شعبة مؤرشفة.")
-      }
-      if (expectedGradeLevelId != null && section.gradeLevelId != expectedGradeLevelId) {
-        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن تسجيل الطالب في شعبة لا تتبع صفه الدراسي.")
-      }
-      if (expectedAcademicYearId != null && section.academicYearId != expectedAcademicYearId) {
-        return@runSafeDbWrite LocalRepositoryResult.ValidationError("العام الدراسي للطالب غير متوافق مع عام الشعبة المحددة.")
-      }
-      if (schoolDao.getAcademicYearById(schoolId, section.academicYearId) == null) {
-        return@runSafeDbWrite LocalRepositoryResult.ValidationError("العام الدراسي للشعبة لا يتبع هذه المدرسة.")
-      }
-      if (structureDao.getGradeLevelById(schoolId, section.gradeLevelId) == null) {
-        return@runSafeDbWrite LocalRepositoryResult.ValidationError("الصف الدراسي للشعبة لا يتبع هذه المدرسة.")
-      }
-      val currentCount = structureDao.countActiveStudentsInSection(schoolId, sectionId)
-      if (currentCount >= section.capacity) {
-        return@runSafeDbWrite LocalRepositoryResult.ValidationError("اكتملت السعة الاستيعابية للشعبة (${section.capacity} طالب).")
-      }
+      transactionRunner.run {
+        val section = structureDao.getSectionById(schoolId, sectionId)
+          ?: return@run LocalRepositoryResult.NotFound("الشعبة المحددة غير موجودة.")
+        if (section.isArchived) {
+          return@run LocalRepositoryResult.ValidationError("لا يمكن تسجيل طالب في شعبة مؤرشفة.")
+        }
+        if (expectedGradeLevelId != null && section.gradeLevelId != expectedGradeLevelId) {
+          return@run LocalRepositoryResult.ValidationError("لا يمكن تسجيل الطالب في شعبة لا تتبع صفه الدراسي.")
+        }
+        if (expectedAcademicYearId != null && section.academicYearId != expectedAcademicYearId) {
+          return@run LocalRepositoryResult.ValidationError("العام الدراسي للطالب غير متوافق مع عام الشعبة المحددة.")
+        }
+        if (schoolDao.getAcademicYearById(schoolId, section.academicYearId) == null) {
+          return@run LocalRepositoryResult.ValidationError("العام الدراسي للشعبة لا يتبع هذه المدرسة.")
+        }
+        if (structureDao.getGradeLevelById(schoolId, section.gradeLevelId) == null) {
+          return@run LocalRepositoryResult.ValidationError("الصف الدراسي للشعبة لا يتبع هذه المدرسة.")
+        }
+        val currentCount = structureDao.countActiveStudentsInSection(schoolId, sectionId)
+        if (currentCount >= section.capacity) {
+          return@run LocalRepositoryResult.ValidationError("اكتملت السعة الاستيعابية للشعبة (${section.capacity} طالب).")
+        }
 
-      val id = "std_${idGenerator()}"
-      val now = nowEpochMsProvider()
-      studentDao.insertStudent(
-        LocalStudentEntity(
-          id = id,
-          schoolId = schoolId,
-          academicYearId = section.academicYearId,
-          gradeLevelId = section.gradeLevelId,
-          sectionId = section.id,
-          studentCode = cleanCode,
-          fullName = cleanName,
-          gender = gender.name,
-          dateOfBirthIso = dateOfBirthIso.trim().ifEmpty { "2015-01-01" },
-          guardianName = cleanGuardian,
-          guardianPhone = guardianPhone.trim(),
-          address = address.trim(),
-          enrollmentStatus = enrollmentStatus.name,
-          notes = notes.trim(),
-          isArchived = false,
-          isDemoData = false,
-          createdAtEpochMs = now,
-          updatedAtEpochMs = now,
+        val id = "std_${idGenerator()}"
+        val now = nowEpochMsProvider()
+        val enrollmentStartDate = cleanEffectiveDate ?: epochMsToUtcIsoDate(now)
+        studentDao.insertStudent(
+          LocalStudentEntity(
+            id = id,
+            schoolId = schoolId,
+            academicYearId = section.academicYearId,
+            gradeLevelId = section.gradeLevelId,
+            sectionId = section.id,
+            studentCode = cleanCode,
+            fullName = cleanName,
+            gender = gender.name,
+            dateOfBirthIso = dateOfBirthIso.trim().ifEmpty { "2015-01-01" },
+            guardianName = cleanGuardian,
+            guardianPhone = guardianPhone.trim(),
+            address = address.trim(),
+            enrollmentStatus = enrollmentStatus.name,
+            notes = notes.trim(),
+            isArchived = false,
+            isDemoData = false,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+          )
         )
-      )
-      audit(schoolId, actorProfileId, actorRole, "CREATE_STUDENT", true, "تسجيل الطالب: $cleanName ($cleanCode).")
-      LocalRepositoryResult.Success(id)
+        if (enrollmentDao != null) {
+          val initialEnrollmentStatus = mapStudentStatusToEnrollmentRecord(enrollmentStatus)
+          enrollmentDao.insertEnrollment(
+            LocalStudentEnrollmentEntity(
+              id = "enr_${idGenerator()}",
+              schoolId = schoolId,
+              studentId = id,
+              academicYearId = section.academicYearId,
+              gradeLevelId = section.gradeLevelId,
+              sectionId = section.id,
+              enrollmentStatus = initialEnrollmentStatus.name,
+              startDateIso = enrollmentStartDate,
+              endDateIso = null,
+              isCurrent = initialEnrollmentStatus.allowsIsCurrent,
+              reasonAr = "تسجيل قيد أولي",
+              recordedByProfileId = actorProfileId,
+              recordedByRole = actorRole.name,
+              createdAtEpochMs = now,
+              updatedAtEpochMs = now,
+            )
+          )
+        }
+        if (changeLogDao != null) {
+          changeLogDao.insertLog(
+            LocalAcademicChangeLogEntity(
+              id = "aclog_${idGenerator()}",
+              schoolId = schoolId,
+              academicYearId = section.academicYearId,
+              studentId = id,
+              sectionId = section.id,
+              subjectId = null,
+              examId = null,
+              eventType = AcademicChangeEventType.STUDENT_ENROLLED.name,
+              visibilityScope = AcademicChangeVisibilityScope.ADMIN_ONLY.name,
+              previousValue = null,
+              newValue = "${section.academicYearId}/${section.gradeLevelId}/${section.id}",
+              reasonAr = "تسجيل قيد أولي",
+              actorProfileId = actorProfileId,
+              actorRole = actorRole.name,
+              createdAtEpochMs = now,
+            )
+          )
+        }
+        LocalRepositoryResult.Success(id)
+      }
     }
+    if (result is LocalRepositoryResult.Success) {
+      audit(schoolId, actorProfileId, actorRole, "CREATE_STUDENT", true, "تسجيل الطالب: $cleanName ($cleanCode).")
+    }
+    return result
   }
 
   suspend fun updateStudent(
@@ -262,6 +328,19 @@ class StudentManagementRepository(
       if (expectedAcademicYearId != null && targetSection.academicYearId != expectedAcademicYearId) {
         return@runSafeDbWrite LocalRepositoryResult.ValidationError("العام الدراسي غير متوافق مع عام الشعبة المحددة.")
       }
+      if (enrollmentDao != null &&
+        (targetSection.academicYearId != existing.academicYearId ||
+          targetSection.gradeLevelId != existing.gradeLevelId)
+      ) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError(
+          "لا يمكن تغيير الصف أو العام الدراسي عبر تعديل البيانات البسيطة. استخدم إجراء الترقية أو النقل الصريح لحفظ تاريخ القيد.",
+        )
+      }
+      if (enrollmentDao != null && targetSection.id != existing.sectionId) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError(
+          "لا يمكن تغيير الشعبة عبر تعديل البيانات البسيطة. استخدم إجراء نقل الطالب الصريح لحفظ تاريخ القيد.",
+        )
+      }
       if (targetSection.id != existing.sectionId) {
         if (targetSection.isArchived) {
           return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن نقل الطالب إلى شعبة مؤرشفة.")
@@ -300,34 +379,210 @@ class StudentManagementRepository(
     actorProfileId: String,
     studentId: String,
     targetSectionId: String,
+    effectiveDateIso: String? = null,
+    reasonAr: String = "",
+  ): LocalRepositoryResult<Unit> = relocateStudentEnrollment(
+    schoolId = schoolId,
+    actorRole = actorRole,
+    actorProfileId = actorProfileId,
+    studentId = studentId,
+    targetSectionId = targetSectionId,
+    effectiveDateIso = effectiveDateIso,
+    reasonAr = reasonAr,
+    forcePromotion = false,
+  )
+
+  suspend fun promoteStudentToYear(
+    schoolId: String,
+    actorRole: SchoolRole,
+    actorProfileId: String,
+    studentId: String,
+    targetSectionId: String,
+    effectiveDateIso: String,
+    reasonAr: String = "",
+  ): LocalRepositoryResult<Unit> {
+    val cleanDate = effectiveDateIso.trim()
+    if (!LocalDateValidator.isValidIsoDate(cleanDate)) {
+      return LocalRepositoryResult.ValidationError("تاريخ الترقية الصريح مطلوب بصيغة YYYY-MM-DD.")
+    }
+    return relocateStudentEnrollment(
+      schoolId = schoolId,
+      actorRole = actorRole,
+      actorProfileId = actorProfileId,
+      studentId = studentId,
+      targetSectionId = targetSectionId,
+      effectiveDateIso = cleanDate,
+      reasonAr = reasonAr,
+      forcePromotion = true,
+    )
+  }
+
+  private suspend fun relocateStudentEnrollment(
+    schoolId: String,
+    actorRole: SchoolRole,
+    actorProfileId: String,
+    studentId: String,
+    targetSectionId: String,
+    effectiveDateIso: String?,
+    reasonAr: String,
+    forcePromotion: Boolean,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.UPDATE)?.let { return it }
-    return runSafeDbWrite(operation = "transferStudentToSection") {
-      val existing = studentDao.getStudentById(schoolId, studentId)
-        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("سجل الطالب غير موجود.")
-      val targetSection = structureDao.getSectionById(schoolId, targetSectionId)
-        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الشعبة المستهدفة غير موجودة.")
-      if (targetSection.isArchived) {
-        return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن النقل إلى شعبة مؤرشفة.")
-      }
-      if (targetSection.id == existing.sectionId) {
-        return@runSafeDbWrite LocalRepositoryResult.Success(Unit)
-      }
-      val count = structureDao.countActiveStudentsInSection(schoolId, targetSection.id)
-      if (count >= targetSection.capacity) {
-        return@runSafeDbWrite LocalRepositoryResult.ValidationError("اكتملت السعة الاستيعابية للشعبة المستهدفة (${targetSection.capacity}).")
-      }
-      studentDao.moveStudentToSection(
-        schoolId = schoolId,
-        id = existing.id,
-        academicYearId = targetSection.academicYearId,
-        gradeLevelId = targetSection.gradeLevelId,
-        sectionId = targetSection.id,
-        updatedAt = nowEpochMsProvider(),
-      )
-      audit(schoolId, actorProfileId, actorRole, "TRANSFER_STUDENT", true, "نقل الطالب «${existing.fullName}» إلى الشعبة «${targetSection.nameAr}».")
-      LocalRepositoryResult.Success(Unit)
+    val providedDate = effectiveDateIso?.trim()?.takeIf { it.isNotEmpty() }
+    if (providedDate != null && !LocalDateValidator.isValidIsoDate(providedDate)) {
+      return LocalRepositoryResult.ValidationError("تاريخ النقل أو الترقية غير صالح. استخدم YYYY-MM-DD.")
     }
+    val operation = if (forcePromotion) "promoteStudentToYear" else "transferStudentToSection"
+    var auditMessage: String? = null
+    val auditAction = if (forcePromotion) "PROMOTE_STUDENT" else "TRANSFER_STUDENT"
+
+    val result = runSafeDbWrite(operation = operation) {
+      transactionRunner.run {
+        val existing = studentDao.getStudentById(schoolId, studentId)
+          ?: return@run LocalRepositoryResult.NotFound("سجل الطالب غير موجود.")
+        if (existing.isArchived) {
+          return@run LocalRepositoryResult.ValidationError("لا يمكن نقل أو ترقية طالب مؤرشف قبل استعادة سجله.")
+        }
+        val targetSection = structureDao.getSectionById(schoolId, targetSectionId)
+          ?: return@run LocalRepositoryResult.NotFound("الشعبة المستهدفة غير موجودة.")
+        if (targetSection.isArchived) {
+          return@run LocalRepositoryResult.ValidationError("لا يمكن النقل إلى شعبة مؤرشفة.")
+        }
+        if (targetSection.id == existing.sectionId &&
+          targetSection.academicYearId == existing.academicYearId &&
+          targetSection.gradeLevelId == existing.gradeLevelId
+        ) {
+          if (forcePromotion) {
+            return@run LocalRepositoryResult.ValidationError("الترقية تتطلب الانتقال إلى عام دراسي أو صف مختلف.")
+          }
+          return@run LocalRepositoryResult.Success(Unit)
+        }
+        val isCrossYearOrGrade = targetSection.academicYearId != existing.academicYearId ||
+          targetSection.gradeLevelId != existing.gradeLevelId
+        if (forcePromotion && !isCrossYearOrGrade) {
+          return@run LocalRepositoryResult.ValidationError("الترقية تتطلب الانتقال إلى عام دراسي أو صف مختلف. استخدم النقل للشعب ضمن الصف نفسه.")
+        }
+        if (containsSensitiveStudentText(
+            candidate = reasonAr,
+            sensitiveValues = listOf(existing.guardianPhone, existing.address, existing.notes, existing.guardianName),
+          )
+        ) {
+          return@run LocalRepositoryResult.ValidationError("لا يجوز تضمين بيانات شخصية حساسة داخل سبب النقل أو الترقية.")
+        }
+        val count = structureDao.countActiveStudentsInSection(schoolId, targetSection.id)
+        if (count >= targetSection.capacity) {
+          return@run LocalRepositoryResult.ValidationError("اكتملت السعة الاستيعابية للشعبة المستهدفة (${targetSection.capacity}).")
+        }
+
+        val now = nowEpochMsProvider()
+        val effectiveDate = providedDate ?: epochMsToUtcIsoDate(now)
+        val transition = if (forcePromotion || isCrossYearOrGrade) {
+          EnrollmentTransitionAction.PROMOTE_YEAR
+        } else {
+          EnrollmentTransitionAction.TRANSFER_SECTION
+        }
+        val closingStatus = if (transition == EnrollmentTransitionAction.PROMOTE_YEAR) {
+          EnrollmentRecordStatus.PROMOTED
+        } else {
+          EnrollmentRecordStatus.TRANSFERRED_OUT
+        }
+        val eventType = if (transition == EnrollmentTransitionAction.PROMOTE_YEAR) {
+          AcademicChangeEventType.STUDENT_PROMOTED
+        } else {
+          AcademicChangeEventType.STUDENT_TRANSFERRED
+        }
+        val safeReason = reasonAr.trim().ifEmpty {
+          if (transition == EnrollmentTransitionAction.PROMOTE_YEAR) "ترقية إلى عام أو صف دراسي جديد"
+          else "نقل إلى شعبة أخرى"
+        }
+
+        if (enrollmentDao != null) {
+          val currentCount = enrollmentDao.countCurrentEnrollmentsForStudent(schoolId, existing.id)
+          if (currentCount > 1) {
+            return@run LocalRepositoryResult.ValidationError("تم رصد أكثر من قيد نشط للطالب. تعذّر النقل حفاظاً على سلامة التاريخ.")
+          }
+          val current = enrollmentDao.getCurrentEnrollmentForStudent(schoolId, existing.id)
+            ?: return@run LocalRepositoryResult.ValidationError("لا يوجد قيد نشط حالي لهذا الطالب. تعذّر تنفيذ النقل دون تاريخ قيد موثّق.")
+          if (effectiveDate < current.startDateIso) {
+            return@run LocalRepositoryResult.ValidationError(
+              "تاريخ النقل أو الترقية ($effectiveDate) لا يمكن أن يسبق تاريخ بدء القيد الحالي (${current.startDateIso}).",
+            )
+          }
+          val closedRows = enrollmentDao.closeCurrentEnrollment(
+            schoolId = schoolId,
+            enrollmentId = current.id,
+            closingStatus = closingStatus.name,
+            endDateIso = effectiveDate,
+            reasonAr = safeReason,
+            updatedAtEpochMs = now,
+          )
+          if (closedRows != 1) {
+            return@run LocalRepositoryResult.ValidationError("تعذّر إغلاق القيد الحالي للطالب. لم يتم تنفيذ النقل.")
+          }
+          enrollmentDao.insertEnrollment(
+            LocalStudentEnrollmentEntity(
+              id = "enr_${idGenerator()}",
+              schoolId = schoolId,
+              studentId = existing.id,
+              academicYearId = targetSection.academicYearId,
+              gradeLevelId = targetSection.gradeLevelId,
+              sectionId = targetSection.id,
+              enrollmentStatus = EnrollmentRecordStatus.ACTIVE.name,
+              startDateIso = effectiveDate,
+              endDateIso = null,
+              isCurrent = true,
+              reasonAr = safeReason,
+              recordedByProfileId = actorProfileId,
+              recordedByRole = actorRole.name,
+              createdAtEpochMs = now,
+              updatedAtEpochMs = now,
+            )
+          )
+        }
+
+        studentDao.moveStudentToSection(
+          schoolId = schoolId,
+          id = existing.id,
+          academicYearId = targetSection.academicYearId,
+          gradeLevelId = targetSection.gradeLevelId,
+          sectionId = targetSection.id,
+          updatedAt = now,
+        )
+
+        if (changeLogDao != null) {
+          changeLogDao.insertLog(
+            LocalAcademicChangeLogEntity(
+              id = "aclog_${idGenerator()}",
+              schoolId = schoolId,
+              academicYearId = targetSection.academicYearId,
+              studentId = existing.id,
+              sectionId = targetSection.id,
+              subjectId = null,
+              examId = null,
+              eventType = eventType.name,
+              visibilityScope = AcademicChangeVisibilityScope.ADMIN_ONLY.name,
+              previousValue = "${existing.academicYearId}/${existing.gradeLevelId}/${existing.sectionId}",
+              newValue = "${targetSection.academicYearId}/${targetSection.gradeLevelId}/${targetSection.id}",
+              reasonAr = safeReason,
+              actorProfileId = actorProfileId,
+              actorRole = actorRole.name,
+              createdAtEpochMs = now,
+            )
+          )
+        }
+
+        auditMessage = if (transition == EnrollmentTransitionAction.PROMOTE_YEAR) {
+          "ترقية الطالب «${existing.fullName}» إلى الشعبة «${targetSection.nameAr}»."
+        } else {
+          "نقل الطالب «${existing.fullName}» إلى الشعبة «${targetSection.nameAr}»."
+        }
+        LocalRepositoryResult.Success(Unit)
+      }
+    }
+    if (result is LocalRepositoryResult.Success) {
+      auditMessage?.let { audit(schoolId, actorProfileId, actorRole, auditAction, true, it) }
+    }
+    return result
   }
 
   suspend fun setStudentArchived(
@@ -338,14 +593,61 @@ class StudentManagementRepository(
     archived: Boolean,
   ): LocalRepositoryResult<Unit> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.ARCHIVE)?.let { return it }
-    return runSafeDbWrite(operation = "setStudentArchived") {
-      val existing = studentDao.getStudentById(schoolId, studentId)
-        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("الطالب غير موجود.")
-      studentDao.setStudentArchived(schoolId, studentId, archived, nowEpochMsProvider())
-      val verb = if (archived) "أرشفة" else "استعادة"
-      audit(schoolId, actorProfileId, actorRole, "ARCHIVE_STUDENT", true, "$verb الطالب: ${existing.fullName}.")
-      LocalRepositoryResult.Success(Unit)
+    var studentName: String? = null
+    val result = runSafeDbWrite(operation = "setStudentArchived") {
+      transactionRunner.run {
+        val existing = studentDao.getStudentById(schoolId, studentId)
+          ?: return@run LocalRepositoryResult.NotFound("الطالب غير موجود.")
+        studentName = existing.fullName
+        val now = nowEpochMsProvider()
+        if (!archived && existing.isArchived && enrollmentDao != null) {
+          val currentCount = enrollmentDao.countCurrentEnrollmentsForStudent(schoolId, studentId)
+          if (currentCount > 1) {
+            return@run LocalRepositoryResult.ValidationError(
+              "تعذّر استعادة الطالب بسبب وجود أكثر من قيد حالي نشط. يرجى مراجعة سجل القيد.",
+            )
+          }
+          if (currentCount == 0) {
+            if (existing.enrollmentStatus != StudentEnrollmentStatus.ACTIVE.name) {
+              return@run LocalRepositoryResult.ValidationError(
+                "لا يمكن استعادة الطالب مباشرة لأن حالته الأكاديمية ليست نشطة. يلزم إجراء إعادة قيد صريحة.",
+              )
+            }
+            val eligible = enrollmentDao.getEnrollmentsForStudent(schoolId, studentId).filter { enr ->
+              enr.enrollmentStatus == EnrollmentRecordStatus.ACTIVE.name &&
+                enr.endDateIso == null &&
+                !enr.isCurrent &&
+                enr.academicYearId == existing.academicYearId &&
+                enr.gradeLevelId == existing.gradeLevelId &&
+                enr.sectionId == existing.sectionId
+            }
+            if (eligible.size != 1) {
+              return@run LocalRepositoryResult.ValidationError(
+                "تعذّر تحديد سجل القيد الصحيح لاستعادة الطالب دون اختلاق تاريخ أو قيد جديد.",
+              )
+            }
+            val reactivated = enrollmentDao.reactivateEnrollmentIfEligible(
+              schoolId = schoolId,
+              enrollmentId = eligible.first().id,
+              updatedAtEpochMs = now,
+            )
+            if (reactivated != 1) {
+              return@run LocalRepositoryResult.ValidationError(
+                "تعذّر تفعيل سجل القيد السابق للطالب أثناء الاستعادة.",
+              )
+            }
+          }
+        }
+        // Archiving updates isArchived ONLY — never fabricates WITHDRAWN/TRANSFERRED/GRADUATED or endDateIso.
+        studentDao.setStudentArchived(schoolId, studentId, archived, now)
+        LocalRepositoryResult.Success(Unit)
+      }
     }
+    if (result is LocalRepositoryResult.Success) {
+      val verb = if (archived) "أرشفة" else "استعادة"
+      audit(schoolId, actorProfileId, actorRole, "ARCHIVE_STUDENT", true, "$verb الطالب: ${studentName.orEmpty()}.")
+    }
+    return result
   }
 
   suspend fun deleteStudent(
@@ -413,5 +715,14 @@ class StudentManagementRepository(
         )
       )
     }
+  }
+
+  private fun mapStudentStatusToEnrollmentRecord(
+    status: StudentEnrollmentStatus,
+  ): EnrollmentRecordStatus = when (status) {
+    StudentEnrollmentStatus.ACTIVE -> EnrollmentRecordStatus.ACTIVE
+    StudentEnrollmentStatus.TRANSFERRED -> EnrollmentRecordStatus.TRANSFERRED_OUT
+    StudentEnrollmentStatus.WITHDRAWN -> EnrollmentRecordStatus.WITHDRAWN
+    StudentEnrollmentStatus.GRADUATED -> EnrollmentRecordStatus.GRADUATED
   }
 }

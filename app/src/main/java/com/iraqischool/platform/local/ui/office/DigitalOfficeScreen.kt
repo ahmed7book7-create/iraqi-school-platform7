@@ -293,7 +293,7 @@ fun DigitalOfficeScreen(
             modifier = Modifier.fillMaxSize().widthIn(max = 640.dp).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR)
+            PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR)
             SecurityNoticeCard(
               icon = Icons.Outlined.Lock,
               text = state.deniedMessageAr,
@@ -322,7 +322,7 @@ fun DigitalOfficeScreen(
               contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              item { PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR) }
+              item { PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR) }
               item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
               item {
                 OutlinedTextField(
@@ -674,7 +674,7 @@ private fun OfficeDocumentCard(
         Text("المرفقات: ${doc.attachmentsCount}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         if (doc.isDemoData) {
           RoleBadgePill(
-            label = "تجريبي",
+            label = "أولي",
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
           )

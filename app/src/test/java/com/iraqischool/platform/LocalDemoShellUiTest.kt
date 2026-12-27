@@ -108,7 +108,7 @@ class LocalDemoShellUiTest {
 
     // 1. Exact required permanent disclaimer badge is displayed on Home
     composeRule.onNodeWithTag("persistent_demo_disclaimer_banner").assertIsDisplayed()
-    composeRule.onNodeWithText("وضع محلي تجريبي — ليس مصادقة خادمية آمنة").assertIsDisplayed()
+    composeRule.onNodeWithText("وضع محلي على هذا الجهاز — لا يستخدم مصادقة خادمية آمنة").assertIsDisplayed()
 
     // 2. Modules tab renders cleanly with disclaimer and 4 category headers
     composeRule.onNodeWithTag("local_tab_modules").performClick()
@@ -116,41 +116,49 @@ class LocalDemoShellUiTest {
     composeRule.onNodeWithTag("persistent_demo_disclaimer_banner").assertIsDisplayed()
     composeRule.onNodeWithTag("module_category_academic_school").assertIsDisplayed()
 
-    // 3. System tab isolates Demo Settings & Role Switcher & Guard Checks
+    // 3. System tab cleanly isolates Audit Log, Local Roles, Appearance, and Diagnostics
     composeRule.onNodeWithTag("local_tab_audit").performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("persistent_demo_disclaimer_banner").assertIsDisplayed()
-    composeRule.onNodeWithTag("system_tab_demo_settings").performClick()
-    composeRule.waitForIdle()
 
-    // Switch to TECH_ADMIN -> verify finance guard returns DENIED banner from repository
+    // Switch to TECH_ADMIN inside the separated Roles tab
+    composeRule.onNodeWithTag("system_tab_roles").performClick()
+    composeRule.waitForIdle()
     composeRule.onNodeWithTag("local_system_list").performScrollToNode(hasTestTag("switch_role_tech_admin"))
     composeRule.onNodeWithTag("switch_role_tech_admin").performClick()
     waitUntil { viewModel.uiState.value.activeSession.activeRole == SchoolRole.TECH_ADMIN }
 
+    // Verify finance guard returns DENIED banner from repository inside separated Diagnostics tab
+    composeRule.onNodeWithTag("system_tab_diagnostics").performClick()
+    composeRule.waitForIdle()
     composeRule.onNodeWithTag("local_system_list").performScrollToNode(hasTestTag("guard_test_finance"))
     composeRule.onNodeWithTag("guard_test_finance").performClick()
     waitUntil { viewModel.uiState.value.banner?.message?.contains("مرفوض") == true }
     assertEquals("مدرسة النهرين النموذجية (تجريبية)", viewModel.uiState.value.school?.name)
 
-    // Switch to ACCOUNTANT -> verify finance guard returns ALLOWED banner
+    // Switch to ACCOUNTANT via separated Roles tab -> verify finance guard returns ALLOWED banner
+    composeRule.onNodeWithTag("system_tab_roles").performClick()
+    composeRule.waitForIdle()
     composeRule.onNodeWithTag("local_system_list").performScrollToNode(hasTestTag("switch_role_accountant"))
     composeRule.onNodeWithTag("switch_role_accountant").performClick()
     waitUntil { viewModel.uiState.value.activeSession.activeRole == SchoolRole.ACCOUNTANT }
+    composeRule.onNodeWithTag("overflow_diagnostics").assertDoesNotExist()
+    composeRule.onNodeWithTag("system_tab_diagnostics").performClick()
+    composeRule.waitForIdle()
     composeRule.onNodeWithTag("local_system_list").performScrollToNode(hasTestTag("guard_test_finance"))
     composeRule.onNodeWithTag("guard_test_finance").performClick()
     waitUntil { viewModel.uiState.value.banner?.message?.contains("مسموح") == true }
 
-    // Legacy cloud flow button remains accessible inside System -> Demo Settings
+    // Legacy cloud flow button remains accessible inside System -> Diagnostics
     composeRule.onNodeWithTag("local_system_list").performScrollToNode(hasTestTag("open_legacy_cloud_flow_button"))
     composeRule.onNodeWithTag("open_legacy_cloud_flow_button").assertIsDisplayed()
 
-    // Diagnostics panel displays actual schema version 7 and MIGRATION_6_7 text (P2-04)
+    // Diagnostics panel displays dynamic schema version 8 and migration chain text
     composeRule.onNodeWithTag("local_system_list").performScrollToNode(hasTestTag("system_diagnostics_toggle"))
     composeRule.onNodeWithTag("system_diagnostics_toggle").performClick()
     composeRule.mainClock.advanceTimeBy(500L)
     composeRule.waitForIdle()
     composeRule.onNode(hasText("MIGRATION_6_7", substring = true)).assertIsDisplayed()
-    composeRule.onNode(hasText("الإصدار 7", substring = true)).assertIsDisplayed()
+    composeRule.onNode(hasText("الإصدار 8", substring = true)).assertIsDisplayed()
   }
 }

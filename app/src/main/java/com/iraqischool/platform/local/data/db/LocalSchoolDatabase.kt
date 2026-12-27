@@ -44,6 +44,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     LocalOfficeDocumentEntity::class,
     LocalOfficeAttachmentEntity::class,
     LocalOfficeWorkflowLogEntity::class,
+    LocalStudentEnrollmentEntity::class,
+    LocalAcademicChangeLogEntity::class,
   ],
   version = LocalSchoolDatabase.SCHEMA_VERSION,
   exportSchema = true,
@@ -65,12 +67,19 @@ abstract class LocalSchoolDatabase : RoomDatabase() {
   abstract fun p25SeedDao(): P25SeedDao
   abstract fun digitalOfficeDao(): DigitalOfficeDao
   abstract fun p26SeedDao(): P26SeedDao
+  abstract fun studentEnrollmentDao(): StudentEnrollmentDao
+  abstract fun academicChangeLogDao(): AcademicChangeLogDao
 
   companion object {
     const val DATABASE_NAME = "iraqi_school_local.db"
-    const val SCHEMA_VERSION = 7
+    const val SCHEMA_VERSION = 8
 
     private val foreignKeysCallback = object : Callback() {
+      override fun onCreate(db: SupportSQLiteDatabase) {
+        super.onCreate(db)
+        LocalSchoolMigrations.ensureSchemaV8IntegrityObjects(db)
+      }
+
       override fun onOpen(db: SupportSQLiteDatabase) {
         super.onOpen(db)
         db.execSQL("PRAGMA foreign_keys = ON")

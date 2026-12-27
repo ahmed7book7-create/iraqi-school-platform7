@@ -16,11 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Inbox
-import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -53,6 +48,7 @@ import com.iraqischool.platform.ui.theme.AppSpacing
 import com.iraqischool.platform.ui.theme.DomainColorPalette
 import com.iraqischool.platform.ui.theme.IraqiThemeTokens
 import com.iraqischool.platform.ui.theme.MotionTokens
+import com.iraqischool.platform.ui.theme.withTabularNums
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -135,7 +131,7 @@ fun ProgressRing(
     }
     Text(
       text = displayText,
-      style = MaterialTheme.typography.titleSmall,
+      style = MaterialTheme.typography.titleSmall.withTabularNums(),
       fontWeight = FontWeight.SemiBold,
       color = if (hasValidDenominator) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
       maxLines = 1,
@@ -232,13 +228,13 @@ fun JourneyStepper(
           ) {
             when (step.status) {
               JourneyStepStatus.COMPLETED -> Icon(
-                imageVector = Icons.Outlined.Check,
+                imageVector = AppIcons.confirm,
                 contentDescription = null,
                 tint = nodeContentColor,
                 modifier = Modifier.size(AppComponentSizes.iconSm),
               )
               JourneyStepStatus.BLOCKED -> Icon(
-                imageVector = Icons.Outlined.Block,
+                imageVector = AppIcons.blocked,
                 contentDescription = null,
                 tint = nodeContentColor,
                 modifier = Modifier.size(AppComponentSizes.iconSm),
@@ -307,7 +303,7 @@ fun InstitutionalSealBadge(
   isEligible: Boolean,
   modifier: Modifier = Modifier,
   tone: InstitutionalSealTone = InstitutionalSealTone.EMERALD,
-  icon: ImageVector = Icons.Outlined.Verified,
+  icon: ImageVector = AppIcons.verified,
 ) {
   if (!isEligible) return
 
@@ -403,7 +399,7 @@ fun GamifiedEmptyState(
   title: String,
   description: String,
   modifier: Modifier = Modifier,
-  icon: ImageVector = Icons.Outlined.Inbox,
+  icon: ImageVector = AppIcons.empty,
   domainPalette: DomainColorPalette? = null,
   actionLabel: String? = null,
   onActionClick: (() -> Unit)? = null,

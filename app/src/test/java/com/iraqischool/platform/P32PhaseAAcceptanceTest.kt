@@ -473,7 +473,7 @@ class P32PhaseAAcceptanceTest {
 
     // 3. Verify MIGRATION_6_7 is registered in LocalSchoolMigrations
     assertTrue(LocalSchoolMigrations.ALL_MIGRATIONS.any { it.startVersion == 6 && it.endVersion == 7 })
-    assertEquals(7, LocalSchoolDatabase.SCHEMA_VERSION)
+    assertEquals(8, LocalSchoolDatabase.SCHEMA_VERSION)
   }
 
   @Test

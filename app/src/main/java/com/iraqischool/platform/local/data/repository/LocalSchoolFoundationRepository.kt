@@ -76,7 +76,7 @@ class LocalSchoolFoundationRepository(
       module = "ROLE_SWITCHER",
       action = "SWITCH_ROLE",
       allowed = true,
-      summaryAr = "تبديل الدور المحلي التجريبي من «${previousRole.arabicLabel()}» إلى «${nextRole.arabicLabel()}» دون المساس ببيانات المدرسة.",
+      summaryAr = "تبديل الدور المحلي من «${previousRole.arabicLabel()}» إلى «${nextRole.arabicLabel()}» دون المساس ببيانات المدرسة.",
     )
   }
 
@@ -93,7 +93,7 @@ class LocalSchoolFoundationRepository(
       module = "ROLE_SWITCHER",
       action = "SWITCH_PROFILE",
       allowed = true,
-      summaryAr = "تبديل الملف المحلي التجريبي إلى «${nextProfile.displayName}» (${nextProfile.role.arabicLabel()}) دون المساس ببيانات المدرسة.",
+      summaryAr = "تبديل الملف المحلي إلى «${nextProfile.displayName}» (${nextProfile.role.arabicLabel()}) دون المساس ببيانات المدرسة.",
     )
   }
 

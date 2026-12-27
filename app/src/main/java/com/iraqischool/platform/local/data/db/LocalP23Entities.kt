@@ -1,9 +1,11 @@
 package com.iraqischool.platform.local.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.iraqischool.platform.local.model.academicprofile.AcademicTerm
 
 /**
  * Daily attendance records (سجل الحضور والغياب اليومي).
@@ -138,6 +140,8 @@ data class LocalExamEntity(
   val isDemoData: Boolean = false,
   val createdAtEpochMs: Long,
   val updatedAtEpochMs: Long,
+  @ColumnInfo(defaultValue = "'UNSPECIFIED'")
+  val academicTerm: String = AcademicTerm.UNSPECIFIED.name,
 )
 
 /**

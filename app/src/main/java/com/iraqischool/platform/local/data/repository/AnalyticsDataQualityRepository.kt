@@ -500,8 +500,8 @@ class AnalyticsDataQualityRepository(
           id = "dq_demo_records_notice",
           sourceModule = SchoolModule.ANALYTICS_DATA_QUALITY,
           severity = DataQualitySeverity.INFO,
-          titleAr = "سجلات تجريبية مميّزة عن السجلات التشغيلية",
-          detailAr = "تم رصد $demoCount سجلاً تجريبياً (`isDemoData = true`) مقابل $operationalCount سجلاً تشغيلياً مضافاً يدوياً.",
+          titleAr = "سجلات منشأة آلياً مميّزة عن السجلات التشغيلية",
+          detailAr = "تم رصد $demoCount سجلاً منشأً آلياً (`isDemoData = true`) مقابل $operationalCount سجلاً تشغيلياً مضافاً يدوياً.",
           count = demoCount,
         )
       }

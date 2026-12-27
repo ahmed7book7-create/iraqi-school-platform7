@@ -14,9 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -55,6 +52,7 @@ import com.iraqischool.platform.ui.theme.AppBorderWidth
 import com.iraqischool.platform.ui.theme.AppComponentSizes
 import com.iraqischool.platform.ui.theme.AppSpacing
 import com.iraqischool.platform.ui.theme.IraqiThemeTokens
+import com.iraqischool.platform.ui.theme.withTabularNums
 
 /**
  * Semantic tone palette shared by status badges, metric accents, and state banners.
@@ -247,7 +245,7 @@ fun StandardMetricCard(
       )
       Text(
         text = value,
-        style = MaterialTheme.typography.titleLarge,
+        style = MaterialTheme.typography.titleLarge.withTabularNums(),
         fontWeight = FontWeight.Bold,
         color = palette.accent,
         maxLines = 1,
@@ -485,7 +483,7 @@ fun StandardEmptyState(
   title: String,
   modifier: Modifier = Modifier,
   description: String? = null,
-  icon: ImageVector = Icons.Outlined.Inbox,
+  icon: ImageVector = AppIcons.empty,
   actionLabel: String? = null,
   onActionClick: (() -> Unit)? = null,
 ) {
@@ -545,7 +543,7 @@ fun StandardErrorState(
       verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
     ) {
       Icon(
-        imageVector = Icons.Outlined.ErrorOutline,
+        imageVector = AppIcons.error,
         contentDescription = "حالة خطأ",
         tint = status.error,
         modifier = Modifier.size(AppComponentSizes.iconHero),

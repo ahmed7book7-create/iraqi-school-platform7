@@ -115,7 +115,7 @@ fun RoleHomeScreen(
           RoleHomeGateItem(
             id = "members",
             title = "إدارة العضويات والأدوار",
-            description = "ستُضاف شاشة إدارة الموظفين الكاملة ضمن المراحل القادمة.",
+            description = "عرض الأدوار والصلاحيات متاح داخل الوضع المحلي للمدرسة.",
             icon = Icons.Outlined.Groups,
             isAvailableNow = false,
           )
@@ -126,7 +126,7 @@ fun RoleHomeScreen(
           RoleHomeGateItem(
             id = "activity_logs",
             title = "سجل النشاط (CLIENT_APP)",
-            description = "استعراض السجلات التشغيلية Append-only للمدرسة — قريباً.",
+            description = "استعراض السجلات التشغيلية متاح في الوضع المحلي عبر قسم السجل.",
             icon = Icons.Outlined.History,
             isAvailableNow = false,
           )
@@ -137,7 +137,7 @@ fun RoleHomeScreen(
           RoleHomeGateItem(
             id = "instructional_drafts",
             title = "مسودات الحضور والدرجات والدروس",
-            description = "الأقسام التعليمية التفصيلية والمزامنة السحابية خارج نطاق P1.5.",
+            description = "تتوفر أدوات الحضور والدرجات والدروس داخل الوضع المحلي على هذا الجهاز.",
             icon = Icons.Outlined.EditNote,
             isAvailableNow = false,
           )
@@ -148,7 +148,7 @@ fun RoleHomeScreen(
           RoleHomeGateItem(
             id = "grade_approval",
             title = "اعتماد الدرجات النهائية",
-            description = "مرتبط بتأكيد الخادم — يُبنى ضمن مراحل الأقسام الأكاديمية.",
+            description = "متاح في الوضع المحلي عبر قسم الدرجات والامتحانات؛ الاعتماد الخادمي خارج هذا النمط.",
             icon = Icons.Outlined.AssignmentTurnedIn,
             isAvailableNow = false,
           )
@@ -159,7 +159,7 @@ fun RoleHomeScreen(
           RoleHomeGateItem(
             id = "finance",
             title = "الإدارة المالية (حصرية)",
-            description = "معزولة للمدير والمحاسب فقط — خارج نطاق P1.5 وقواعدها لاحقاً.",
+            description = "معزولة للمدير والمحاسب فقط ومتوفرة داخل الوضع المحلي على الجهاز.",
             icon = Icons.Outlined.AccountBalanceWallet,
             isAvailableNow = false,
           )
@@ -170,7 +170,7 @@ fun RoleHomeScreen(
           RoleHomeGateItem(
             id = "admin_correspondence",
             title = "المهام والمراسلات الإدارية",
-            description = "مخصصة للموظف الإداري — تُبنى ضمن المراحل اللاحقة.",
+            description = "تتوفر المراسلات والمكتب الرقمي للموظف الإداري داخل الوضع المحلي.",
             icon = Icons.Outlined.FolderShared,
             isAvailableNow = false,
           )
@@ -472,7 +472,7 @@ fun RoleHomeScreen(
               } else {
                 Icon(
                   imageVector = Icons.Outlined.Lock,
-                  contentDescription = "قريباً في المراحل القادمة",
+                  contentDescription = "غير مفعّل في هذا النمط السحابي",
                   tint = MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.size(18.dp),
                 )

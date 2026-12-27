@@ -10,14 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -67,7 +59,7 @@ fun PlatformTopBar(
           modifier = Modifier.testTag("top_bar_back_button"),
         ) {
           Icon(
-            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+            imageVector = AppIcons.back,
             contentDescription = stringResource(R.string.cd_back),
             modifier = Modifier.size(AppComponentSizes.iconLg),
           )
@@ -75,7 +67,7 @@ fun PlatformTopBar(
       }
     },
     actions = { actions() },
-    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+    colors = TopAppBarDefaults.topAppBarColors(
       containerColor = MaterialTheme.colorScheme.background,
     ),
   )
@@ -94,22 +86,22 @@ fun FeedbackBannerCard(
       FeedbackTone.INFO -> Triple(
         status.infoContainer,
         status.onInfoContainer,
-        Icons.Outlined.Info,
+        AppIcons.info,
       )
       FeedbackTone.SUCCESS -> Triple(
         status.successContainer,
         status.onSuccessContainer,
-        Icons.Outlined.CheckCircle,
+        AppIcons.success,
       )
       FeedbackTone.WARNING -> Triple(
         status.warningContainer,
         status.onWarningContainer,
-        Icons.Outlined.WarningAmber,
+        AppIcons.warning,
       )
       FeedbackTone.ERROR -> Triple(
         status.errorContainer,
         status.onErrorContainer,
-        Icons.Outlined.ErrorOutline,
+        AppIcons.error,
       )
     }
 
@@ -152,7 +144,7 @@ fun FeedbackBannerCard(
             modifier = Modifier.testTag("dismiss_banner_button"),
           ) {
             Icon(
-              imageVector = Icons.Outlined.Close,
+              imageVector = AppIcons.close,
               contentDescription = "إغلاق التنبيه",
               tint = fg,
               modifier = Modifier.size(AppComponentSizes.iconMd),
@@ -167,7 +159,7 @@ fun FeedbackBannerCard(
 @Composable
 fun SecurityNoticeCard(
   text: String,
-  icon: ImageVector = Icons.Outlined.Shield,
+  icon: ImageVector = AppIcons.security,
   containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
   contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
   modifier: Modifier = Modifier,

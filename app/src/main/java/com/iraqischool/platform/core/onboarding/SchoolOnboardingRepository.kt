@@ -152,7 +152,7 @@ class SchoolOnboardingRepository(
       val expiresAt = grant.expiresAt
       if (expiresAt != null && expiresAt.toDate().time <= System.currentTimeMillis()) {
         return OnboardingResult.Error(
-          OnboardingError.ExpiredOrUnavailable("انتهت صلاحية هذا التصريح التجريبي.")
+          OnboardingError.ExpiredOrUnavailable("انتهت صلاحية هذا التصريح المعتمد.")
         )
       }
       OnboardingResult.Success(grant)
@@ -264,7 +264,7 @@ class SchoolOnboardingRepository(
           operationId = opId,
           entityType = ActivityEntityType.SCHOOL,
           entityId = schoolId,
-          summary = "إنشاء مدرسة تجريبية بتصريح مسبق",
+          summary = "إنشاء مدرسة جديدة بتصريح مسبق",
         ),
       )
 
@@ -732,7 +732,7 @@ class SchoolOnboardingRepository(
         when (context) {
           ErrorContext.PILOT_GRANT_LOOKUP ->
             OnboardingError.PermissionDenied(
-              "تعذّر الوصول إلى التصريح التجريبي. قد يكون المعرّف غير صحيح، أو غير مخصص لحسابك الحالي، أو غير متاح. يرجى التأكد من المعرّف والبريد الإلكتروني الموثّق."
+              "تعذّر الوصول إلى التصريح المعتمد. قد يكون المعرّف غير صحيح، أو غير مخصص لحسابك الحالي، أو غير متاح. يرجى التأكد من المعرّف والبريد الإلكتروني الموثّق."
             )
           ErrorContext.INVITE_LOOKUP ->
             OnboardingError.PermissionDenied(

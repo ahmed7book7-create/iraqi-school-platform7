@@ -197,7 +197,7 @@ fun StudentManagementScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        item { PersistentDemoDisclaimerBanner(LocalSessionManager.DEMO_MODE_DISCLAIMER_AR) }
+        item { PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR) }
         item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
 
         if (state.isLoading) {

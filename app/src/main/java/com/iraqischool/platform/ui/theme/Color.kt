@@ -51,6 +51,7 @@ val SurfaceContainerHighLight = Color(0xFFDFE6EE)
 val SurfaceContainerHighestLight = Color(0xFFD5DFEA)
 val OutlineLight = Color(0xFF64748B) // 4.76:1 on white, 4.43:1 on canvas (interactive borders)
 val OutlineVariantLight = Color(0xFFCBD5E1) // Decorative dividers only (1.48:1)
+val ScrimLight = Color(0x660F172A) // 40% slate modal scrim
 
 // Hero gradient stops (all verified AA/AAA with white text)
 val HeroPrincipalStartLight = Color(0xFF005B52) // 8.02:1 AAA
@@ -141,6 +142,7 @@ val SurfaceContainerHighDark = Color(0xFF1A2740) // Elevated surface (12.75:1 AA
 val SurfaceContainerHighestDark = Color(0xFF243350)
 val OutlineDark = Color(0xFF5C779E) // 3.68:1 on card, 4.71:1 w/ #6481AC on canvas
 val OutlineVariantDark = Color(0xFF253657) // Decorative dividers only
+val ScrimDark = Color(0x99020617) // 60% deep midnight modal scrim
 
 val HeroPrincipalStartDark = Color(0xFF0B3D3A)
 val HeroPrincipalEndDark = Color(0xFF0F2B3F)

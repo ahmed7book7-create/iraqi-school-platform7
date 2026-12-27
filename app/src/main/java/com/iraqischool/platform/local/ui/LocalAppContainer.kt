@@ -11,6 +11,7 @@ import com.iraqischool.platform.local.data.repository.FinancialRepository
 import com.iraqischool.platform.local.data.repository.GradesExamsRepository
 import com.iraqischool.platform.local.data.repository.LocalDashboardRepository
 import com.iraqischool.platform.local.data.repository.LocalSchoolFoundationRepository
+import com.iraqischool.platform.local.data.repository.RoomLocalTransactionRunner
 import com.iraqischool.platform.local.data.repository.SchoolAdminRepository
 import com.iraqischool.platform.local.data.repository.SchoolTaskRepository
 import com.iraqischool.platform.local.data.repository.StudentManagementRepository
@@ -36,6 +37,8 @@ class LocalAppContainer(context: Context) {
   private val appContext: Context = context.applicationContext
 
   val localDatabase: LocalSchoolDatabase = LocalSchoolDatabase.getInstance(appContext)
+
+  private val transactionRunner: RoomLocalTransactionRunner = RoomLocalTransactionRunner(localDatabase)
 
   val seeder: IraqiDemoSchoolSeeder = IraqiDemoSchoolSeeder(localDatabase.localSchoolDao())
 
@@ -84,6 +87,9 @@ class LocalAppContainer(context: Context) {
     structureDao = localDatabase.schoolStructureDao(),
     studentDao = localDatabase.studentDao(),
     teacherScopeResolver = teacherScopeResolver,
+    enrollmentDao = localDatabase.studentEnrollmentDao(),
+    changeLogDao = localDatabase.academicChangeLogDao(),
+    transactionRunner = transactionRunner,
   )
 
   val attendanceRepository: AttendanceRepository = AttendanceRepository(
@@ -100,6 +106,9 @@ class LocalAppContainer(context: Context) {
     studentDao = localDatabase.studentDao(),
     gradesDao = localDatabase.gradesExamsDao(),
     teacherScopeResolver = teacherScopeResolver,
+    enrollmentDao = localDatabase.studentEnrollmentDao(),
+    changeLogDao = localDatabase.academicChangeLogDao(),
+    transactionRunner = transactionRunner,
   )
 
   val calendarRepository: CalendarRepository = CalendarRepository(

@@ -185,7 +185,7 @@ data class LocalTeacherEntity(
     Index(value = ["teacherId"]),
     Index(value = ["sectionId"]),
     Index(value = ["subjectId"]),
-    Index(value = ["academicYearId", "teacherId", "sectionId", "subjectId"], unique = true),
+    Index(value = ["academicYearId", "sectionId", "subjectId"], unique = true),
   ],
 )
 data class LocalTeacherAssignmentEntity(

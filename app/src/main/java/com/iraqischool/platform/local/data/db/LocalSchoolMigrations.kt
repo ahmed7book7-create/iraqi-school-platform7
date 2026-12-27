@@ -777,6 +777,260 @@ object LocalSchoolMigrations {
     }
   }
 
+  /**
+   * Schema v7 -> v8 (PHASE C4.2):
+   * 1. Pre-flight conflict check on `local_teacher_assignments` for duplicate
+   *    `(academicYearId, sectionId, subjectId)` — aborts atomically without deleting/editing rows.
+   * 2. Pre-flight status check on `local_students.enrollmentStatus` — fails closed on unknown values.
+   * 3. Adds `local_student_enrollments` with conservative current-state-only backfill.
+   * 4. Adds `local_academic_change_logs` (append-only via DAO + SQLite triggers).
+   * 5. Adds `academicTerm` (`DEFAULT 'UNSPECIFIED'`) to `local_exams` (NO `weightPercent`).
+   * 6. Enforces single responsible teacher per `(academicYearId, sectionId, subjectId)`.
+   * 7. Enforces at most one `isCurrent = 1` enrollment per `(schoolId, studentId)` via partial unique index.
+   */
+  val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      // Pre-flight 1 (Decision C): detect duplicate teachers for same (academicYearId, sectionId, subjectId)
+      val conflicts = mutableListOf<String>()
+      db.query(
+        """
+        SELECT schoolId, academicYearId, sectionId, subjectId, GROUP_CONCAT(teacherId, ',') AS teachers, COUNT(*) AS cnt
+        FROM local_teacher_assignments
+        GROUP BY schoolId, academicYearId, sectionId, subjectId
+        HAVING COUNT(*) > 1
+        """.trimIndent(),
+      ).use { cursor ->
+        while (cursor.moveToNext()) {
+          conflicts += "(school=${cursor.getString(0)}, year=${cursor.getString(1)}, section=${cursor.getString(2)}, subject=${cursor.getString(3)}, teachers=[${cursor.getString(4)}], count=${cursor.getInt(5)})"
+        }
+      }
+      if (conflicts.isNotEmpty()) {
+        throw IllegalStateException(
+          "MIGRATION_7_8 aborted: duplicate teacher ownership detected for (academicYearId, sectionId, subjectId). " +
+            "No assignments were modified or deleted. Resolve manually: ${conflicts.joinToString("; ")}",
+        )
+      }
+
+      // Pre-flight 2: fail closed on unrecognized student enrollmentStatus values (never fabricate status)
+      val unknownStatuses = mutableListOf<String>()
+      db.query(
+        """
+        SELECT id, enrollmentStatus FROM local_students
+        WHERE enrollmentStatus NOT IN ('ACTIVE', 'TRANSFERRED', 'WITHDRAWN', 'GRADUATED')
+        """.trimIndent(),
+      ).use { cursor ->
+        while (cursor.moveToNext()) {
+          unknownStatuses += "(studentId=${cursor.getString(0)}, status='${cursor.getString(1)}')"
+        }
+      }
+      if (unknownStatuses.isNotEmpty()) {
+        throw IllegalStateException(
+          "MIGRATION_7_8 aborted: unrecognized enrollmentStatus values detected in local_students. " +
+            "No rows were modified: ${unknownStatuses.joinToString("; ")}",
+        )
+      }
+
+      // 1. Create local_student_enrollments
+      db.execSQL(
+        """
+        CREATE TABLE IF NOT EXISTS `local_student_enrollments` (
+          `id` TEXT NOT NULL,
+          `schoolId` TEXT NOT NULL,
+          `studentId` TEXT NOT NULL,
+          `academicYearId` TEXT NOT NULL,
+          `gradeLevelId` TEXT NOT NULL,
+          `sectionId` TEXT NOT NULL,
+          `enrollmentStatus` TEXT NOT NULL,
+          `startDateIso` TEXT NOT NULL,
+          `endDateIso` TEXT,
+          `isCurrent` INTEGER NOT NULL,
+          `reasonAr` TEXT NOT NULL,
+          `recordedByProfileId` TEXT NOT NULL,
+          `recordedByRole` TEXT NOT NULL,
+          `createdAtEpochMs` INTEGER NOT NULL,
+          `updatedAtEpochMs` INTEGER NOT NULL,
+          PRIMARY KEY(`id`),
+          FOREIGN KEY(`schoolId`) REFERENCES `local_schools`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+          FOREIGN KEY(`studentId`) REFERENCES `local_students`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+          FOREIGN KEY(`academicYearId`) REFERENCES `local_academic_years`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+          FOREIGN KEY(`gradeLevelId`) REFERENCES `local_grade_levels`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+          FOREIGN KEY(`sectionId`) REFERENCES `local_sections`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+        )
+        """.trimIndent(),
+      )
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_student_enrollments_schoolId` ON `local_student_enrollments` (`schoolId`)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_student_enrollments_studentId` ON `local_student_enrollments` (`studentId`)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_student_enrollments_academicYearId` ON `local_student_enrollments` (`academicYearId`)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_student_enrollments_gradeLevelId` ON `local_student_enrollments` (`gradeLevelId`)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_student_enrollments_sectionId` ON `local_student_enrollments` (`sectionId`)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_student_enrollments_schoolId_studentId_academicYearId` ON `local_student_enrollments` (`schoolId`, `studentId`, `academicYearId`)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_student_enrollments_schoolId_sectionId_isCurrent` ON `local_student_enrollments` (`schoolId`, `sectionId`, `isCurrent`)")
+
+      // 2. Create local_academic_change_logs (append-only)
+      db.execSQL(
+        """
+        CREATE TABLE IF NOT EXISTS `local_academic_change_logs` (
+          `id` TEXT NOT NULL,
+          `schoolId` TEXT NOT NULL,
+          `academicYearId` TEXT NOT NULL,
+          `studentId` TEXT,
+          `sectionId` TEXT,
+          `subjectId` TEXT,
+          `examId` TEXT,
+          `eventType` TEXT NOT NULL,
+          `visibilityScope` TEXT NOT NULL,
+          `previousValue` TEXT,
+          `newValue` TEXT,
+          `reasonAr` TEXT,
+          `actorProfileId` TEXT NOT NULL,
+          `actorRole` TEXT NOT NULL,
+          `createdAtEpochMs` INTEGER NOT NULL,
+          PRIMARY KEY(`id`),
+          FOREIGN KEY(`schoolId`) REFERENCES `local_schools`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+          FOREIGN KEY(`academicYearId`) REFERENCES `local_academic_years`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+          FOREIGN KEY(`studentId`) REFERENCES `local_students`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+          FOREIGN KEY(`sectionId`) REFERENCES `local_sections`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+          FOREIGN KEY(`subjectId`) REFERENCES `local_subjects`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+          FOREIGN KEY(`examId`) REFERENCES `local_exams`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+        )
+        """.trimIndent(),
+      )
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_academic_change_logs_schoolId` ON `local_academic_change_logs` (`schoolId`)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_academic_change_logs_academicYearId` ON `local_academic_change_logs` (`academicYearId`)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_academic_change_logs_studentId` ON `local_academic_change_logs` (`studentId`)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_academic_change_logs_sectionId` ON `local_academic_change_logs` (`sectionId`)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_academic_change_logs_subjectId` ON `local_academic_change_logs` (`subjectId`)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_academic_change_logs_examId` ON `local_academic_change_logs` (`examId`)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_academic_change_logs_schoolId_studentId_createdAtEpochMs` ON `local_academic_change_logs` (`schoolId`, `studentId`, `createdAtEpochMs`)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_academic_change_logs_schoolId_examId_createdAtEpochMs` ON `local_academic_change_logs` (`schoolId`, `examId`, `createdAtEpochMs`)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_academic_change_logs_schoolId_subjectId_visibilityScope` ON `local_academic_change_logs` (`schoolId`, `subjectId`, `visibilityScope`)")
+
+      // 3. Add academicTerm to local_exams (NO weightPercent per Decision D)
+      db.execSQL(
+        "ALTER TABLE `local_exams` ADD COLUMN `academicTerm` TEXT NOT NULL DEFAULT 'UNSPECIFIED'",
+      )
+
+      // 4. Enforce single responsible teacher per (academicYearId, sectionId, subjectId) (Decision C)
+      db.execSQL("DROP INDEX IF EXISTS `index_local_teacher_assignments_academicYearId_teacherId_sectionId_subjectId`")
+      db.execSQL(
+        "CREATE UNIQUE INDEX IF NOT EXISTS `index_local_teacher_assignments_academicYearId_sectionId_subjectId` ON `local_teacher_assignments` (`academicYearId`, `sectionId`, `subjectId`)",
+      )
+
+      // 5. Conservative current-state-only backfill for local_student_enrollments
+      db.execSQL(
+        """
+        INSERT INTO `local_student_enrollments` (
+          `id`, `schoolId`, `studentId`, `academicYearId`, `gradeLevelId`, `sectionId`,
+          `enrollmentStatus`, `startDateIso`, `endDateIso`, `isCurrent`, `reasonAr`,
+          `recordedByProfileId`, `recordedByRole`, `createdAtEpochMs`, `updatedAtEpochMs`
+        )
+        SELECT
+          'enr_init_' || s.`id`,
+          s.`schoolId`,
+          s.`id`,
+          s.`academicYearId`,
+          s.`gradeLevelId`,
+          s.`sectionId`,
+          CASE
+            WHEN s.`enrollmentStatus` = 'TRANSFERRED' THEN 'TRANSFERRED_OUT'
+            ELSE s.`enrollmentStatus`
+          END,
+          COALESCE(NULLIF(strftime('%Y-%m-%d', s.`createdAtEpochMs` / 1000, 'unixepoch'), ''), y.`startDateIso`),
+          NULL,
+          CASE
+            WHEN s.`enrollmentStatus` = 'ACTIVE' AND s.`isArchived` = 0 THEN 1
+            ELSE 0
+          END,
+          CASE
+            WHEN s.`enrollmentStatus` = 'ACTIVE' AND s.`isArchived` = 0
+              THEN 'قيد حالي مرحّل تلقائياً من Schema v7 دون اختلاق انتقالات سابقة.'
+            WHEN s.`enrollmentStatus` = 'ACTIVE' AND s.`isArchived` = 1
+              THEN 'ترحيل محافظ من Schema v7: الطالب يحمل حالة ACTIVE لكنه مؤرشف (isArchived=1)؛ أُبقي ACTIVE مع isCurrent=0 وendDateIso=NULL لعدم توفر تاريخ انتهاء قيد صريح.'
+            WHEN s.`enrollmentStatus` = 'TRANSFERRED'
+              THEN 'ترحيل محافظ من Schema v7: طالب منقول؛ endDateIso=NULL لعدم توفر تاريخ نقل صريح.'
+            WHEN s.`enrollmentStatus` = 'WITHDRAWN'
+              THEN 'ترحيل محافظ من Schema v7: طالب منسحب؛ endDateIso=NULL لعدم توفر تاريخ انسحاب صريح.'
+            WHEN s.`enrollmentStatus` = 'GRADUATED'
+              THEN 'ترحيل محافظ من Schema v7: طالب متخرج؛ endDateIso=NULL لعدم توفر تاريخ تخرج صريح.'
+            ELSE 'ترحيل محافظ من Schema v7.'
+          END,
+          'system_migration_7_8',
+          'SYSTEM_MIGRATION',
+          s.`createdAtEpochMs`,
+          s.`updatedAtEpochMs`
+        FROM `local_students` s
+        INNER JOIN `local_academic_years` y ON y.`id` = s.`academicYearId`
+        """.trimIndent(),
+      )
+
+      // 6. Install partial unique current-enrollment index & append-only triggers
+      ensureSchemaV8IntegrityObjects(db)
+    }
+  }
+
+  /**
+   * Ensures DB-level integrity objects not expressible via standard Room `@Entity` annotations
+   * exist on BOTH freshly created v8 databases (`onCreate`) and migrated v7 -> v8 databases:
+   * - `BEFORE INSERT`/`BEFORE UPDATE` triggers enforcing at most one `isCurrent = 1` enrollment
+   *   per `(schoolId, studentId)` (triggers are validated cleanly by Room 2.7.0, unlike partial
+   *   unique indexes omitted from `@Entity.indices`).
+   * - Append-only triggers rejecting `UPDATE` and `DELETE` on `local_academic_change_logs`.
+   */
+  internal fun ensureSchemaV8IntegrityObjects(db: SupportSQLiteDatabase) {
+    db.execSQL("DROP INDEX IF EXISTS `index_local_student_enrollments_unique_current`")
+    db.execSQL(
+      """
+      CREATE TRIGGER IF NOT EXISTS `trg_student_enrollments_single_current_insert`
+      BEFORE INSERT ON `local_student_enrollments`
+      WHEN NEW.`isCurrent` = 1
+      BEGIN
+        SELECT RAISE(ABORT, 'Duplicate current enrollment for student')
+        WHERE EXISTS (
+          SELECT 1 FROM `local_student_enrollments`
+          WHERE `schoolId` = NEW.`schoolId`
+            AND `studentId` = NEW.`studentId`
+            AND `isCurrent` = 1
+        );
+      END
+      """.trimIndent(),
+    )
+    db.execSQL(
+      """
+      CREATE TRIGGER IF NOT EXISTS `trg_student_enrollments_single_current_update`
+      BEFORE UPDATE OF `isCurrent`, `schoolId`, `studentId` ON `local_student_enrollments`
+      WHEN NEW.`isCurrent` = 1
+      BEGIN
+        SELECT RAISE(ABORT, 'Duplicate current enrollment for student')
+        WHERE EXISTS (
+          SELECT 1 FROM `local_student_enrollments`
+          WHERE `schoolId` = NEW.`schoolId`
+            AND `studentId` = NEW.`studentId`
+            AND `isCurrent` = 1
+            AND `id` != NEW.`id`
+        );
+      END
+      """.trimIndent(),
+    )
+    db.execSQL(
+      """
+      CREATE TRIGGER IF NOT EXISTS `trg_academic_change_logs_no_update`
+      BEFORE UPDATE ON `local_academic_change_logs`
+      BEGIN
+        SELECT RAISE(ABORT, 'local_academic_change_logs is append-only');
+      END
+      """.trimIndent(),
+    )
+    db.execSQL(
+      """
+      CREATE TRIGGER IF NOT EXISTS `trg_academic_change_logs_no_delete`
+      BEFORE DELETE ON `local_academic_change_logs`
+      BEGIN
+        SELECT RAISE(ABORT, 'local_academic_change_logs is append-only');
+      END
+      """.trimIndent(),
+    )
+  }
+
   val ALL_MIGRATIONS: Array<Migration> = arrayOf(
     MIGRATION_1_2,
     MIGRATION_2_3,
@@ -784,5 +1038,6 @@ object LocalSchoolMigrations {
     MIGRATION_4_5,
     MIGRATION_5_6,
     MIGRATION_6_7,
+    MIGRATION_7_8,
   )
 }
