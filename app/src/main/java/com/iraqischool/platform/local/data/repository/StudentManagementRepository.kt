@@ -102,7 +102,7 @@ class StudentManagementRepository(
             studentCode = s.studentCode,
             fullName = s.fullName,
             gender = StudentGender.fromWire(s.gender),
-            dateOfBirthIso = s.dateOfBirthIso,
+            dateOfBirthIso = if (redactPii) "" else s.dateOfBirthIso,
             guardianName = if (redactPii) "" else s.guardianName,
             guardianPhone = if (redactPii) "" else s.guardianPhone,
             address = if (redactPii) "" else s.address,
@@ -155,6 +155,7 @@ class StudentManagementRepository(
     }
     val safeEntity = if (shouldRedactStudentPii(actorRole)) {
       entity.copy(
+        dateOfBirthIso = "",
         guardianName = "",
         guardianPhone = "",
         address = "",

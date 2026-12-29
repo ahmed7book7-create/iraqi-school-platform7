@@ -91,6 +91,7 @@ class Phase2PrivacyAndDiagnosticsTest {
 
     // Confirm raw seeded record has non-blank PII before asserting redaction
     val rawStd05 = env.db.studentDao().getStudentById(env.schoolId, "std_demo_05")!!
+    assertTrue(rawStd05.dateOfBirthIso.isNotBlank())
     assertTrue(rawStd05.guardianPhone.isNotBlank())
     assertTrue(rawStd05.address.isNotBlank())
 
@@ -103,6 +104,7 @@ class Phase2PrivacyAndDiagnosticsTest {
     val teacherStudents = (teacherListRes as LocalRepositoryResult.Success).data
     assertEquals(setOf("std_demo_05", "std_demo_06", "std_demo_08"), teacherStudents.map { it.id }.toSet())
     teacherStudents.forEach { student ->
+      assertEquals("dateOfBirthIso must be redacted for ${student.id}", "", student.dateOfBirthIso)
       assertEquals("guardianName must be redacted for ${student.id}", "", student.guardianName)
       assertEquals("guardianPhone must be redacted for ${student.id}", "", student.guardianPhone)
       assertEquals("address must be redacted for ${student.id}", "", student.address)
@@ -116,6 +118,7 @@ class Phase2PrivacyAndDiagnosticsTest {
     assertTrue(inScopeRes is LocalRepositoryResult.Success)
     val inScopeStudent = (inScopeRes as LocalRepositoryResult.Success).data
     assertEquals("std_demo_05", inScopeStudent.id)
+    assertEquals("", inScopeStudent.dateOfBirthIso)
     assertEquals("", inScopeStudent.guardianName)
     assertEquals("", inScopeStudent.guardianPhone)
     assertEquals("", inScopeStudent.address)
@@ -147,6 +150,7 @@ class Phase2PrivacyAndDiagnosticsTest {
       assertTrue(listRes is LocalRepositoryResult.Success)
       val list = (listRes as LocalRepositoryResult.Success).data
       val std05Model = list.first { it.id == "std_demo_05" }
+      assertEquals(rawStd05.dateOfBirthIso, std05Model.dateOfBirthIso)
       assertEquals(rawStd05.guardianName, std05Model.guardianName)
       assertEquals(rawStd05.guardianPhone, std05Model.guardianPhone)
       assertEquals(rawStd05.address, std05Model.address)
@@ -155,6 +159,7 @@ class Phase2PrivacyAndDiagnosticsTest {
       val detailRes = env.studentRepo.getStudentById(env.schoolId, role, profileId, "std_demo_05")
       assertTrue(detailRes is LocalRepositoryResult.Success)
       val detail = (detailRes as LocalRepositoryResult.Success).data
+      assertEquals(rawStd05.dateOfBirthIso, detail.dateOfBirthIso)
       assertEquals(rawStd05.guardianName, detail.guardianName)
       assertEquals(rawStd05.guardianPhone, detail.guardianPhone)
       assertEquals(rawStd05.address, detail.address)
@@ -169,6 +174,10 @@ class Phase2PrivacyAndDiagnosticsTest {
         assertEquals(listOf("std_demo_05"), principalSearch.map { it.id })
       }
     }
+
+    // 6. Underlying database record keeps original dateOfBirthIso untouched
+    val persistedStd05 = env.db.studentDao().getStudentById(env.schoolId, "std_demo_05")!!
+    assertEquals(rawStd05.dateOfBirthIso, persistedStd05.dateOfBirthIso)
   }
 
   @Test
