@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Groups
@@ -72,6 +73,7 @@ fun StudentManagementScreen(
   state: StudentManagementUiState,
   onBackClick: () -> Unit,
   viewModel: StudentManagementViewModel,
+  onOpenAcademicProfile: ((StudentModel) -> Unit)? = null,
 ) {
   BackHandler(onBack = onBackClick)
   var showCreate by remember { mutableStateOf(false) }
@@ -319,6 +321,7 @@ fun StudentManagementScreen(
                 canArchive = canArchive,
                 canDelete = canDelete,
                 isBusy = state.isSaving,
+                onOpenProfile = onOpenAcademicProfile?.let { callback -> { callback(student) } },
                 onEdit = { dialogErrorAr = null; editing = student },
                 onTransfer = { dialogErrorAr = null; transferring = student },
                 onToggleArchive = { viewModel.setStudentArchived(student.id, !student.isArchived) },
@@ -343,6 +346,7 @@ private fun StudentCard(
   canArchive: Boolean,
   canDelete: Boolean,
   isBusy: Boolean,
+  onOpenProfile: (() -> Unit)?,
   onEdit: () -> Unit,
   onTransfer: () -> Unit,
   onToggleArchive: () -> Unit,
@@ -359,7 +363,15 @@ private fun StudentCard(
         Column(Modifier.weight(1f)) {
           Text(student.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
           Text("${student.sectionDisplayLabel} • الرقم: ${student.studentCode}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-          Text("ولي الأمر: ${student.guardianName}${student.guardianPhone.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          if (student.guardianName.isNotBlank() || student.guardianPhone.isNotBlank()) {
+            val guardianDisplay = buildString {
+              if (student.guardianName.isNotBlank()) append(student.guardianName)
+              if (student.guardianPhone.isNotBlank()) {
+                if (isNotEmpty()) append(" (${student.guardianPhone})") else append(student.guardianPhone)
+              }
+            }
+            Text("ولي الأمر: $guardianDisplay", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
         }
         RoleBadgePill(if (student.isArchived) "مؤرشف" else student.enrollmentStatus.labelAr)
       }
@@ -370,41 +382,68 @@ private fun StudentCard(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
-      if (canUpdate || canArchive || canDelete) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          if (canUpdate && !student.isArchived) {
-            TextButton(onClick = onTransfer, enabled = !isBusy) {
-              Icon(Icons.Outlined.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
-              Text("  نقل شعبة")
-            }
-          }
-          Spacer(Modifier.weight(1f))
-          if (canUpdate) {
-            IconButton(onClick = onEdit, enabled = !isBusy) {
-              Icon(Icons.Outlined.Edit, contentDescription = "تعديل ${student.fullName}", modifier = Modifier.size(20.dp))
-            }
-          }
-          if (canArchive) {
-            IconButton(onClick = onToggleArchive, enabled = !isBusy) {
-              Icon(
-                if (student.isArchived) Icons.Outlined.RestoreFromTrash else Icons.Outlined.Archive,
-                contentDescription = if (student.isArchived) "استعادة ${student.fullName}" else "أرشفة ${student.fullName}",
-                modifier = Modifier.size(20.dp),
-              )
-            }
-          }
-          if (canDelete) {
-            IconButton(
-              onClick = onDelete,
-              enabled = !isBusy,
-              modifier = Modifier.testTag("delete_student_${student.studentCode}"),
+      if (onOpenProfile != null || canUpdate || canArchive || canDelete) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          if (onOpenProfile != null || (canUpdate && !student.isArchived)) {
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              verticalArrangement = Arrangement.spacedBy(0.dp),
+              itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-              Icon(
-                Icons.Outlined.DeleteOutline,
-                contentDescription = "حذف الطالب ${student.fullName}",
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(20.dp),
-              )
+              if (onOpenProfile != null) {
+                TextButton(
+                  onClick = onOpenProfile,
+                  enabled = !isBusy,
+                  modifier = Modifier.testTag("open_student_profile_${student.studentCode}"),
+                ) {
+                  Icon(Icons.Outlined.Badge, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Text("  عرض الملف الأكاديمي")
+                }
+              }
+              if (canUpdate && !student.isArchived) {
+                TextButton(onClick = onTransfer, enabled = !isBusy) {
+                  Icon(Icons.Outlined.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Text("  نقل شعبة")
+                }
+              }
+            }
+          }
+          if (canUpdate || canArchive || canDelete) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.End,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              if (canUpdate) {
+                IconButton(onClick = onEdit, enabled = !isBusy) {
+                  Icon(Icons.Outlined.Edit, contentDescription = "تعديل ${student.fullName}", modifier = Modifier.size(20.dp))
+                }
+              }
+              if (canArchive) {
+                IconButton(onClick = onToggleArchive, enabled = !isBusy) {
+                  Icon(
+                    if (student.isArchived) Icons.Outlined.RestoreFromTrash else Icons.Outlined.Archive,
+                    contentDescription = if (student.isArchived) "استعادة ${student.fullName}" else "أرشفة ${student.fullName}",
+                    modifier = Modifier.size(20.dp),
+                  )
+                }
+              }
+              if (canDelete) {
+                IconButton(
+                  onClick = onDelete,
+                  enabled = !isBusy,
+                  modifier = Modifier.testTag("delete_student_${student.studentCode}"),
+                ) {
+                  Icon(
+                    Icons.Outlined.DeleteOutline,
+                    contentDescription = "حذف الطالب ${student.fullName}",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(20.dp),
+                  )
+                }
+              }
             }
           }
         }

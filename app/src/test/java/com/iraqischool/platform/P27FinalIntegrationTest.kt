@@ -20,11 +20,16 @@ import com.iraqischool.platform.local.data.repository.FinancialRepository
 import com.iraqischool.platform.local.data.repository.GradesExamsRepository
 import com.iraqischool.platform.local.data.repository.LocalRepositoryResult
 import com.iraqischool.platform.local.data.repository.LocalSchoolFoundationRepository
+import com.iraqischool.platform.local.data.repository.RoomLocalTransactionRunner
 import com.iraqischool.platform.local.data.repository.SchoolAdminRepository
 import com.iraqischool.platform.local.data.repository.SchoolTaskInput
 import com.iraqischool.platform.local.data.repository.SchoolTaskRepository
 import com.iraqischool.platform.local.data.repository.StudentManagementRepository
 import com.iraqischool.platform.local.data.repository.TeacherManagementRepository
+import com.iraqischool.platform.local.model.academicprofile.AcademicChangeEventType
+import com.iraqischool.platform.local.model.academicprofile.EnrollmentRecordStatus
+import java.util.Calendar
+import java.util.TimeZone
 import com.iraqischool.platform.local.data.seed.IraqiDemoSchoolSeeder
 import com.iraqischool.platform.local.data.seed.P22AcademicDemoSeeder
 import com.iraqischool.platform.local.data.seed.P23AcademicRecordsDemoSeeder
@@ -117,17 +122,51 @@ class P27FinalIntegrationTest {
     return if (p1.exists()) p1 else File("app/schemas/com.iraqischool.platform.local.data.db.LocalSchoolDatabase/$version.json")
   }
 
+  private fun fixedUtcEpochMs(isoDate: String): Long {
+    val parts = isoDate.split("-").map { it.toInt() }
+    return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+      clear()
+      set(parts[0], parts[1] - 1, parts[2], 9, 0, 0)
+    }.timeInMillis
+  }
+
   private fun buildRepos(db: LocalSchoolDatabase, todayIso: String = "2026-12-21"): RepoBundle {
     val scopeResolver = TeacherScopeResolver(db.localSchoolDao(), db.teacherDao())
+    val transactionRunner = RoomLocalTransactionRunner(db)
+    val fixedNowEpochMs = fixedUtcEpochMs(todayIso)
     return RepoBundle(
       foundation = LocalSchoolFoundationRepository(db.localSchoolDao(), IraqiDemoSchoolSeeder(db.localSchoolDao())),
       schoolAdmin = SchoolAdminRepository(db.localSchoolDao(), db.schoolStructureDao(), db.teacherDao(), db.studentDao(), teacherScopeResolver = scopeResolver),
       teachers = TeacherManagementRepository(db.localSchoolDao(), db.schoolStructureDao(), db.teacherDao()),
-      students = StudentManagementRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), teacherScopeResolver = scopeResolver),
+      students = StudentManagementRepository(
+        schoolDao = db.localSchoolDao(),
+        structureDao = db.schoolStructureDao(),
+        studentDao = db.studentDao(),
+        nowEpochMsProvider = { fixedNowEpochMs },
+        teacherScopeResolver = scopeResolver,
+        enrollmentDao = db.studentEnrollmentDao(),
+        changeLogDao = db.academicChangeLogDao(),
+        transactionRunner = transactionRunner,
+      ),
       attendance = AttendanceRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.attendanceDao(), teacherScopeResolver = scopeResolver),
-      grades = GradesExamsRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.gradesExamsDao(), teacherScopeResolver = scopeResolver),
+      grades = GradesExamsRepository(
+        schoolDao = db.localSchoolDao(),
+        structureDao = db.schoolStructureDao(),
+        studentDao = db.studentDao(),
+        gradesDao = db.gradesExamsDao(),
+        nowEpochMsProvider = { fixedNowEpochMs },
+        teacherScopeResolver = scopeResolver,
+        enrollmentDao = db.studentEnrollmentDao(),
+        changeLogDao = db.academicChangeLogDao(),
+        transactionRunner = transactionRunner,
+      ),
       calendar = CalendarRepository(db.localSchoolDao(), db.schoolStructureDao(), db.calendarEventDao(), db.gradesExamsDao(), teacherScopeResolver = scopeResolver),
-      tasks = SchoolTaskRepository(db.localSchoolDao(), db.schoolTaskDao(), teacherScopeResolver = scopeResolver),
+      tasks = SchoolTaskRepository(
+        schoolDao = db.localSchoolDao(),
+        taskDao = db.schoolTaskDao(),
+        nowEpochMsProvider = { fixedNowEpochMs },
+        teacherScopeResolver = scopeResolver,
+      ),
       finance = FinancialRepository(db.localSchoolDao(), db.studentDao(), db.financeDao()),
       eduTools = EducationalToolsRepository(db.localSchoolDao(), db.schoolStructureDao(), db.studentDao(), db.educationalToolsDao(), teacherScopeResolver = scopeResolver),
       office = DigitalOfficeRepository(db.localSchoolDao(), db.digitalOfficeDao()),
@@ -520,17 +559,36 @@ class P27FinalIntegrationTest {
     assertEquals(baselineOfficeDocs + 1, requireNotNull(live.digitalOffice).visibleDocuments)
     assertEquals(baselineTotalTasks + 1, requireNotNull(live.tasksEvents).totalTasks)
 
-    // Regression test for P2.7 fix: marking student WITHDRAWN without archiving drops them from activeStudents
+    // Regression test for P2.7 fix: silent status edit via updateStudent is blocked,
+    // and explicit withdrawStudent closes enrollment, logs change, and drops student from activeStudents
     assertTrue(
       r1.students.updateStudent(
         schoolId, SchoolRole.PRINCIPAL, principalId, studentId, secB.id, "STD-P27-001",
         "مصطفى كريم جواد", StudentGender.MALE, "2016-05-10", "كريم جواد", "07701234567",
         "بغداد — المنصور", StudentEnrollmentStatus.WITHDRAWN, "انسحب الطالب",
+      ) is LocalRepositoryResult.ValidationError,
+    )
+    assertTrue(
+      r1.students.withdrawStudent(
+        schoolId = schoolId,
+        actorRole = SchoolRole.PRINCIPAL,
+        actorProfileId = principalId,
+        studentId = studentId,
+        effectiveDateIso = "2026-12-21",
+        reasonAr = "انسحب الطالب",
       ) is LocalRepositoryResult.Success,
     )
     val afterWithdrawn = (r1.analytics.observeAnalytics(schoolId, SchoolRole.PRINCIPAL).first() as LocalRepositoryResult.Success).data
     assertEquals(baselineActiveStudents, requireNotNull(afterWithdrawn.students).activeStudents)
     assertEquals(requireNotNull(live.students).totalStudents, requireNotNull(afterWithdrawn.students).totalStudents)
+    assertEquals(0, db1.studentEnrollmentDao().countCurrentEnrollmentsForStudent(schoolId, studentId))
+    val withdrawnRow = db1.studentEnrollmentDao().getEnrollmentsForStudent(schoolId, studentId)
+      .first { it.enrollmentStatus == EnrollmentRecordStatus.WITHDRAWN.name }
+    assertEquals("2026-12-21", withdrawnRow.endDateIso)
+    assertTrue(
+      db1.academicChangeLogDao().observeDirectLogsForStudent(schoolId, studentId).first()
+        .any { it.eventType == AcademicChangeEventType.STUDENT_WITHDRAWN.name },
+    )
 
     // Step 9: Close DB completely
     db1.close()

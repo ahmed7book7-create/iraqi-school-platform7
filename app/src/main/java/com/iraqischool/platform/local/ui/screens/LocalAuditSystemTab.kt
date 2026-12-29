@@ -236,51 +236,53 @@ fun LocalAuditSystemTab(
             }
           }
 
-          item {
-            Surface(
-              color = MaterialTheme.colorScheme.surfaceContainerLowest,
-              shape = MaterialTheme.shapes.large,
-              border = BorderStroke(AppBorderWidth.hairline, MaterialTheme.colorScheme.outlineVariant),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Column(
-                modifier = Modifier.padding(AppSpacing.cardPaddingCompact),
-                verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+          if (state.activeSession.activeRole == SchoolRole.PRINCIPAL) {
+            item {
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shape = MaterialTheme.shapes.large,
+                border = BorderStroke(AppBorderWidth.hairline, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
               ) {
-                Text(
-                  text = "إدارة سريعة لبيانات المدرسة (للمدير فقط)",
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.SemiBold,
-                )
-                OutlinedButton(
-                  onClick = onEditSchoolClick,
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = AppComponentSizes.minTouchTarget)
-                    .testTag("action_edit_school_profile"),
+                Column(
+                  modifier = Modifier.padding(AppSpacing.cardPaddingCompact),
+                  verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
                 ) {
-                  Icon(
-                    imageVector = AppIcons.edit,
-                    contentDescription = null,
-                    modifier = Modifier.size(AppComponentSizes.iconMd),
+                  Text(
+                    text = "إدارة سريعة لبيانات المدرسة (للمدير فقط)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                   )
-                  Spacer(Modifier.width(AppSpacing.sm))
-                  Text("تعديل سريع لبيانات المدرسة")
-                }
-                OutlinedButton(
-                  onClick = onAddYearClick,
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = AppComponentSizes.minTouchTarget)
-                    .testTag("action_add_academic_year"),
-                ) {
-                  Icon(
-                    imageVector = AppIcons.calendar,
-                    contentDescription = null,
-                    modifier = Modifier.size(AppComponentSizes.iconMd),
-                  )
-                  Spacer(Modifier.width(AppSpacing.sm))
-                  Text("إضافة سريعة لعام دراسي")
+                  OutlinedButton(
+                    onClick = onEditSchoolClick,
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .heightIn(min = AppComponentSizes.minTouchTarget)
+                      .testTag("action_edit_school_profile"),
+                  ) {
+                    Icon(
+                      imageVector = AppIcons.edit,
+                      contentDescription = null,
+                      modifier = Modifier.size(AppComponentSizes.iconMd),
+                    )
+                    Spacer(Modifier.width(AppSpacing.sm))
+                    Text("تعديل سريع لبيانات المدرسة")
+                  }
+                  OutlinedButton(
+                    onClick = onAddYearClick,
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .heightIn(min = AppComponentSizes.minTouchTarget)
+                      .testTag("action_add_academic_year"),
+                  ) {
+                    Icon(
+                      imageVector = AppIcons.calendar,
+                      contentDescription = null,
+                      modifier = Modifier.size(AppComponentSizes.iconMd),
+                    )
+                    Spacer(Modifier.width(AppSpacing.sm))
+                    Text("إضافة سريعة لعام دراسي")
+                  }
                 }
               }
             }
@@ -338,7 +340,7 @@ fun LocalAuditSystemTab(
                   SecurityNoticeCard(
                     icon = AppIcons.security,
                     text = buildString {
-                      append("قاعدة المدرسة: ${LocalSchoolDatabase.DATABASE_NAME} (الإصدار ${LocalSchoolDatabase.SCHEMA_VERSION}، exportSchema = true، MIGRATION_1_2 وMIGRATION_2_3 وMIGRATION_3_4 وMIGRATION_4_5 وMIGRATION_5_6 وMIGRATION_6_7، بدون fallbackToDestructiveMigration).\n")
+                      append("قاعدة المدرسة: ${LocalSchoolDatabase.DATABASE_NAME} (الإصدار ${LocalSchoolDatabase.SCHEMA_VERSION}، exportSchema = true، MIGRATION_1_2 وMIGRATION_2_3 وMIGRATION_3_4 وMIGRATION_4_5 وMIGRATION_5_6 وMIGRATION_6_7 وMIGRATION_7_8، بدون fallbackToDestructiveMigration).\n")
                       append("منفصلة تماماً عن DraftDatabase ومسارات المسح التلقائي.\n")
                       state.seedStatus?.let {
                         append("معرّف التهيئة: ${it.seedKey} (نسخة ${it.seedRevision}) — ")

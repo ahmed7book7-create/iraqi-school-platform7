@@ -87,6 +87,7 @@ class StudentManagementRepository(
       val gradeMap = grades.associateBy { it.id }
       val sectionMap = sections.associateBy { it.id }
 
+      val redactPii = shouldRedactStudentPii(actorRole)
       LocalRepositoryResult.Success(
         visibleStudents.map { s ->
           StudentModel(
@@ -102,11 +103,11 @@ class StudentManagementRepository(
             fullName = s.fullName,
             gender = StudentGender.fromWire(s.gender),
             dateOfBirthIso = s.dateOfBirthIso,
-            guardianName = s.guardianName,
-            guardianPhone = s.guardianPhone,
-            address = s.address,
+            guardianName = if (redactPii) "" else s.guardianName,
+            guardianPhone = if (redactPii) "" else s.guardianPhone,
+            address = if (redactPii) "" else s.address,
             enrollmentStatus = StudentEnrollmentStatus.fromWire(s.enrollmentStatus),
-            notes = s.notes,
+            notes = if (redactPii) "" else s.notes,
             isArchived = s.isArchived,
             isDemoData = s.isDemoData,
           )
@@ -152,8 +153,21 @@ class StudentManagementRepository(
       audit(schoolId, actorProfileId, actorRole, "VIEW_STUDENT", false, denied.reasonAr)
       return LocalRepositoryResult.Denied(denied)
     }
-    return LocalRepositoryResult.Success(entity)
+    val safeEntity = if (shouldRedactStudentPii(actorRole)) {
+      entity.copy(
+        guardianName = "",
+        guardianPhone = "",
+        address = "",
+        notes = "",
+      )
+    } else {
+      entity
+    }
+    return LocalRepositoryResult.Success(safeEntity)
   }
+
+  private fun shouldRedactStudentPii(actorRole: SchoolRole): Boolean =
+    actorRole == SchoolRole.TEACHER
 
   suspend fun createStudent(
     schoolId: String,
@@ -341,6 +355,11 @@ class StudentManagementRepository(
           "لا يمكن تغيير الشعبة عبر تعديل البيانات البسيطة. استخدم إجراء نقل الطالب الصريح لحفظ تاريخ القيد.",
         )
       }
+      if (enrollmentDao != null && enrollmentStatus.name != existing.enrollmentStatus) {
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError(
+          "لا يمكن تغيير حالة القيد عبر تعديل البيانات البسيطة. استخدم إجراء دورة حياة القيد الصريح لحفظ التاريخ.",
+        )
+      }
       if (targetSection.id != existing.sectionId) {
         if (targetSection.isArchived) {
           return@runSafeDbWrite LocalRepositoryResult.ValidationError("لا يمكن نقل الطالب إلى شعبة مؤرشفة.")
@@ -415,6 +434,105 @@ class StudentManagementRepository(
       reasonAr = reasonAr,
       forcePromotion = true,
     )
+  }
+
+  suspend fun withdrawStudent(
+    schoolId: String,
+    actorRole: SchoolRole,
+    actorProfileId: String,
+    studentId: String,
+    effectiveDateIso: String? = null,
+    reasonAr: String = "",
+  ): LocalRepositoryResult<Unit> {
+    denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.UPDATE)?.let { return it }
+    val providedDate = effectiveDateIso?.trim()?.takeIf { it.isNotEmpty() }
+    if (providedDate != null && !LocalDateValidator.isValidIsoDate(providedDate)) {
+      return LocalRepositoryResult.ValidationError("تاريخ الانسحاب غير صالح. استخدم YYYY-MM-DD.")
+    }
+    var auditMessage: String? = null
+    val result = runSafeDbWrite(operation = "withdrawStudent") {
+      transactionRunner.run {
+        val existing = studentDao.getStudentById(schoolId, studentId)
+          ?: return@run LocalRepositoryResult.NotFound("سجل الطالب غير موجود.")
+        if (existing.isArchived) {
+          return@run LocalRepositoryResult.ValidationError("لا يمكن تسجيل انسحاب طالب مؤرشف قبل استعادة سجله.")
+        }
+        if (existing.enrollmentStatus != StudentEnrollmentStatus.ACTIVE.name) {
+          return@run LocalRepositoryResult.ValidationError("يمكن تسجيل الانسحاب فقط لطالب بحالة قيد نشط.")
+        }
+        if (containsSensitiveStudentText(
+            candidate = reasonAr,
+            sensitiveValues = listOf(existing.guardianPhone, existing.address, existing.notes, existing.guardianName),
+          )
+        ) {
+          return@run LocalRepositoryResult.ValidationError("لا يجوز تضمين بيانات شخصية حساسة داخل سبب الانسحاب.")
+        }
+        val now = nowEpochMsProvider()
+        val effectiveDate = providedDate ?: epochMsToUtcIsoDate(now)
+        val safeReason = reasonAr.trim().ifEmpty { "انسحاب الطالب من المدرسة" }
+
+        if (enrollmentDao != null) {
+          val currentCount = enrollmentDao.countCurrentEnrollmentsForStudent(schoolId, existing.id)
+          if (currentCount > 1) {
+            return@run LocalRepositoryResult.ValidationError("تم رصد أكثر من قيد نشط للطالب. تعذّر تسجيل الانسحاب حفاظاً على سلامة التاريخ.")
+          }
+          val current = enrollmentDao.getCurrentEnrollmentForStudent(schoolId, existing.id)
+            ?: return@run LocalRepositoryResult.ValidationError("لا يوجد قيد نشط حالي لهذا الطالب. تعذّر تسجيل الانسحاب دون تاريخ قيد موثّق.")
+          if (effectiveDate < current.startDateIso) {
+            return@run LocalRepositoryResult.ValidationError(
+              "تاريخ الانسحاب ($effectiveDate) لا يمكن أن يسبق تاريخ بدء القيد الحالي (${current.startDateIso}).",
+            )
+          }
+          val closedRows = enrollmentDao.closeCurrentEnrollment(
+            schoolId = schoolId,
+            enrollmentId = current.id,
+            closingStatus = EnrollmentRecordStatus.WITHDRAWN.name,
+            endDateIso = effectiveDate,
+            reasonAr = safeReason,
+            updatedAtEpochMs = now,
+          )
+          if (closedRows != 1) {
+            return@run LocalRepositoryResult.ValidationError("تعذّر إغلاق القيد الحالي للطالب. لم يتم تسجيل الانسحاب.")
+          }
+        }
+
+        studentDao.updateStudentEnrollmentStatus(
+          schoolId = schoolId,
+          id = existing.id,
+          enrollmentStatus = StudentEnrollmentStatus.WITHDRAWN.name,
+          updatedAt = now,
+        )
+
+        if (changeLogDao != null) {
+          changeLogDao.insertLog(
+            LocalAcademicChangeLogEntity(
+              id = "aclog_${idGenerator()}",
+              schoolId = schoolId,
+              academicYearId = existing.academicYearId,
+              studentId = existing.id,
+              sectionId = existing.sectionId,
+              subjectId = null,
+              examId = null,
+              eventType = AcademicChangeEventType.STUDENT_WITHDRAWN.name,
+              visibilityScope = AcademicChangeVisibilityScope.ADMIN_ONLY.name,
+              previousValue = existing.enrollmentStatus,
+              newValue = StudentEnrollmentStatus.WITHDRAWN.name,
+              reasonAr = safeReason,
+              actorProfileId = actorProfileId,
+              actorRole = actorRole.name,
+              createdAtEpochMs = now,
+            )
+          )
+        }
+
+        auditMessage = "تسجيل انسحاب الطالب «${existing.fullName}» بتاريخ $effectiveDate."
+        LocalRepositoryResult.Success(Unit)
+      }
+    }
+    if (result is LocalRepositoryResult.Success) {
+      auditMessage?.let { audit(schoolId, actorProfileId, actorRole, "WITHDRAW_STUDENT", true, it) }
+    }
+    return result
   }
 
   private suspend fun relocateStudentEnrollment(

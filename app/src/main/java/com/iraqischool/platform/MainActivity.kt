@@ -8,7 +8,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,6 +43,8 @@ import com.iraqischool.platform.local.ui.office.DigitalOfficeViewModel
 import com.iraqischool.platform.local.ui.school.SchoolAdminScreen
 import com.iraqischool.platform.local.ui.school.SchoolAdminViewModel
 import com.iraqischool.platform.local.ui.screens.LocalDemoShellScreen
+import com.iraqischool.platform.local.ui.students.StudentAcademicProfileScreen
+import com.iraqischool.platform.local.ui.students.StudentAcademicProfileViewModel
 import com.iraqischool.platform.local.ui.students.StudentManagementScreen
 import com.iraqischool.platform.local.ui.students.StudentManagementViewModel
 import com.iraqischool.platform.local.ui.teachers.TeacherManagementScreen
@@ -92,13 +97,29 @@ class MainActivity : ComponentActivity() {
                 )
               }
               SchoolModule.STUDENT_MANAGEMENT -> {
-                val vm: StudentManagementViewModel = viewModel(factory = StudentManagementViewModel.Factory(localContainer))
-                val state by vm.uiState.collectAsStateWithLifecycle()
-                StudentManagementScreen(
-                  state = state,
-                  onBackClick = { router.navigateBack() },
-                  viewModel = vm,
-                )
+                var selectedProfileStudentId by remember(activeRequest) { mutableStateOf<String?>(null) }
+                val profileId = selectedProfileStudentId
+                if (profileId != null) {
+                  val profileVm: StudentAcademicProfileViewModel = viewModel(
+                    key = "student_profile_$profileId",
+                    factory = StudentAcademicProfileViewModel.Factory(localContainer, profileId),
+                  )
+                  val profileState by profileVm.uiState.collectAsStateWithLifecycle()
+                  StudentAcademicProfileScreen(
+                    state = profileState,
+                    onSelectAcademicYear = profileVm::selectAcademicYear,
+                    onBackClick = { selectedProfileStudentId = null },
+                  )
+                } else {
+                  val vm: StudentManagementViewModel = viewModel(factory = StudentManagementViewModel.Factory(localContainer))
+                  val state by vm.uiState.collectAsStateWithLifecycle()
+                  StudentManagementScreen(
+                    state = state,
+                    onBackClick = { router.navigateBack() },
+                    viewModel = vm,
+                    onOpenAcademicProfile = { student -> selectedProfileStudentId = student.id },
+                  )
+                }
               }
               SchoolModule.ATTENDANCE_ABSENCE -> {
                 val vm: AttendanceViewModel = viewModel(factory = AttendanceViewModel.Factory(localContainer))

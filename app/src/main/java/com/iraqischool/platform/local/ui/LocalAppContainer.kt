@@ -14,6 +14,7 @@ import com.iraqischool.platform.local.data.repository.LocalSchoolFoundationRepos
 import com.iraqischool.platform.local.data.repository.RoomLocalTransactionRunner
 import com.iraqischool.platform.local.data.repository.SchoolAdminRepository
 import com.iraqischool.platform.local.data.repository.SchoolTaskRepository
+import com.iraqischool.platform.local.data.repository.StudentAcademicProfileRepository
 import com.iraqischool.platform.local.data.repository.StudentManagementRepository
 import com.iraqischool.platform.local.data.repository.TeacherManagementRepository
 import com.iraqischool.platform.local.data.seed.IraqiDemoSchoolSeeder
@@ -90,6 +91,19 @@ class LocalAppContainer(context: Context) {
     enrollmentDao = localDatabase.studentEnrollmentDao(),
     changeLogDao = localDatabase.academicChangeLogDao(),
     transactionRunner = transactionRunner,
+  )
+
+  val studentAcademicProfileRepository: StudentAcademicProfileRepository = StudentAcademicProfileRepository(
+    schoolDao = localDatabase.localSchoolDao(),
+    structureDao = localDatabase.schoolStructureDao(),
+    teacherDao = localDatabase.teacherDao(),
+    studentDao = localDatabase.studentDao(),
+    enrollmentDao = localDatabase.studentEnrollmentDao(),
+    attendanceDao = localDatabase.attendanceDao(),
+    gradesDao = localDatabase.gradesExamsDao(),
+    toolsDao = localDatabase.educationalToolsDao(),
+    changeLogDao = localDatabase.academicChangeLogDao(),
+    teacherScopeResolver = teacherScopeResolver,
   )
 
   val attendanceRepository: AttendanceRepository = AttendanceRepository(

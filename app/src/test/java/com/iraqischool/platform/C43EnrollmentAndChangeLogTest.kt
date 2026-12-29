@@ -476,6 +476,8 @@ class C43EnrollmentAndChangeLogTest {
   @Test
   fun `change log failure rolls back create, transfer, grade write, approve, and reopen atomically`() = runBlocking {
     val s = createSeededStack()
+    val baselineEnrollments = s.db.studentEnrollmentDao().countEnrollments(s.schoolId)
+    assertEquals(8, baselineEnrollments)
 
     // 1. Failing change log rolls back createStudent completely
     s.failChangeLog.set(true)
@@ -487,7 +489,7 @@ class C43EnrollmentAndChangeLogTest {
     )
     assertTrue(failedCreate is LocalRepositoryResult.Failure)
     assertTrue(s.db.studentDao().observeStudents(s.schoolId).first().none { it.studentCode == "C43-RBK" })
-    assertEquals(0, s.db.studentEnrollmentDao().countEnrollments(s.schoolId))
+    assertEquals(baselineEnrollments, s.db.studentEnrollmentDao().countEnrollments(s.schoolId))
 
     // Re-enable logging and create two students + exam
     s.failChangeLog.set(false)
@@ -785,5 +787,103 @@ class C43EnrollmentAndChangeLogTest {
         prevExam, studentId, 90.0,
       ) is LocalRepositoryResult.Denied,
     )
+  }
+
+  @Test
+  fun `P22 demo seeder creates valid enrollments for all 8 students preserves std_demo_07 TRANSFERRED and stays idempotent`() = runBlocking {
+    val s = createSeededStack()
+    val enrollmentDao = s.db.studentEnrollmentDao()
+    val studentDao = s.db.studentDao()
+
+    assertEquals(8, studentDao.countStudents(s.schoolId))
+    assertEquals(8, enrollmentDao.countEnrollments(s.schoolId))
+
+    for (index in 1..8) {
+      val studentId = "std_demo_0$index"
+      val student = studentDao.getStudentById(s.schoolId, studentId)!!
+      val rows = enrollmentDao.getEnrollmentsForStudent(s.schoolId, studentId)
+      assertEquals("Exactly one enrollment expected for $studentId", 1, rows.size)
+      val enr = rows.single()
+      assertEquals(student.academicYearId, enr.academicYearId)
+      assertEquals(student.gradeLevelId, enr.gradeLevelId)
+      assertEquals(student.sectionId, enr.sectionId)
+      assertEquals("2025-09-21", enr.startDateIso)
+      assertNull("Seeder must never fabricate endDateIso for $studentId", enr.endDateIso)
+      if (studentId == "std_demo_07") {
+        assertEquals(StudentEnrollmentStatus.TRANSFERRED.name, student.enrollmentStatus)
+        assertEquals(EnrollmentRecordStatus.TRANSFERRED_OUT.name, enr.enrollmentStatus)
+        assertFalse(enr.isCurrent)
+      } else {
+        assertEquals(StudentEnrollmentStatus.ACTIVE.name, student.enrollmentStatus)
+        assertEquals(EnrollmentRecordStatus.ACTIVE.name, enr.enrollmentStatus)
+        assertTrue(enr.isCurrent)
+      }
+    }
+
+    // Re-running seeder MUST be idempotent (0 duplicates, returns false)
+    val rerunSeeder = P22AcademicDemoSeeder(s.db.p22SeedDao(), { 1_766_307_600_000L })
+    assertFalse(rerunSeeder.ensureSeeded(s.schoolId))
+    assertEquals(8, enrollmentDao.countEnrollments(s.schoolId))
+
+    // Simulate legacy v1-seeded DB (seed metadata present, 0 enrollment rows) -> backfill repairs once
+    val sqlite = s.db.openHelper.writableDatabase
+    sqlite.execSQL("DELETE FROM local_student_enrollments WHERE schoolId = ?", arrayOf(s.schoolId))
+    assertEquals(0, enrollmentDao.countEnrollments(s.schoolId))
+    assertTrue(rerunSeeder.ensureSeeded(s.schoolId))
+    assertEquals(8, enrollmentDao.countEnrollments(s.schoolId))
+    val backfilled07 = enrollmentDao.getEnrollmentsForStudent(s.schoolId, "std_demo_07").single()
+    assertEquals(EnrollmentRecordStatus.TRANSFERRED_OUT.name, backfilled07.enrollmentStatus)
+    assertFalse(backfilled07.isCurrent)
+    assertNull(backfilled07.endDateIso)
+    assertFalse(rerunSeeder.ensureSeeded(s.schoolId))
+    assertEquals(8, enrollmentDao.countEnrollments(s.schoolId))
+
+    // Transferring seeded ACTIVE student std_demo_01 preserves historical enrollment
+    assertTrue(
+      s.studentRepo.transferStudentToSection(
+        schoolId = s.schoolId,
+        actorRole = SchoolRole.PRINCIPAL,
+        actorProfileId = s.principalId,
+        studentId = "std_demo_01",
+        targetSectionId = "sec_demo_p1_b",
+        effectiveDateIso = "2026-10-15",
+        reasonAr = "نقل تجريبي بين الشعب",
+      ) is LocalRepositoryResult.Success,
+    )
+    val std01History = enrollmentDao.getEnrollmentsForStudent(s.schoolId, "std_demo_01")
+    assertEquals(2, std01History.size)
+    assertEquals(1, enrollmentDao.countCurrentEnrollmentsForStudent(s.schoolId, "std_demo_01"))
+    val closedOld = std01History.first { !it.isCurrent }
+    assertEquals("sec_demo_p1_a", closedOld.sectionId)
+    assertEquals(EnrollmentRecordStatus.TRANSFERRED_OUT.name, closedOld.enrollmentStatus)
+    assertEquals("2026-10-15", closedOld.endDateIso)
+    val activeNew = std01History.first { it.isCurrent }
+    assertEquals("sec_demo_p1_b", activeNew.sectionId)
+    assertEquals("2026-10-15", activeNew.startDateIso)
+    assertNull(activeNew.endDateIso)
+
+    // Silent enrollmentStatus edit via updateStudent MUST be rejected without mutating either table
+    val std02Before = studentDao.getStudentById(s.schoolId, "std_demo_02")!!
+    val enr02Before = enrollmentDao.getEnrollmentsForStudent(s.schoolId, "std_demo_02").single()
+    assertTrue(
+      s.studentRepo.updateStudent(
+        schoolId = s.schoolId,
+        actorRole = SchoolRole.PRINCIPAL,
+        actorProfileId = s.principalId,
+        studentId = "std_demo_02",
+        sectionId = std02Before.sectionId,
+        studentCode = std02Before.studentCode,
+        fullName = std02Before.fullName,
+        gender = StudentGender.fromWire(std02Before.gender),
+        dateOfBirthIso = std02Before.dateOfBirthIso,
+        guardianName = std02Before.guardianName,
+        guardianPhone = std02Before.guardianPhone,
+        address = std02Before.address,
+        enrollmentStatus = StudentEnrollmentStatus.WITHDRAWN,
+        notes = "محاولة تغيير حالة صامتة",
+      ) is LocalRepositoryResult.ValidationError,
+    )
+    assertEquals(StudentEnrollmentStatus.ACTIVE.name, studentDao.getStudentById(s.schoolId, "std_demo_02")!!.enrollmentStatus)
+    assertEquals(enr02Before, enrollmentDao.getEnrollmentsForStudent(s.schoolId, "std_demo_02").single())
   }
 }

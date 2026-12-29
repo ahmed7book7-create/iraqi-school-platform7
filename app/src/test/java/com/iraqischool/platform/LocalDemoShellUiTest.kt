@@ -145,6 +145,8 @@ class LocalDemoShellUiTest {
     composeRule.onNodeWithTag("overflow_diagnostics").assertDoesNotExist()
     composeRule.onNodeWithTag("system_tab_diagnostics").performClick()
     composeRule.waitForIdle()
+    composeRule.onNodeWithTag("action_edit_school_profile").assertDoesNotExist()
+    composeRule.onNodeWithTag("action_add_academic_year").assertDoesNotExist()
     composeRule.onNodeWithTag("local_system_list").performScrollToNode(hasTestTag("guard_test_finance"))
     composeRule.onNodeWithTag("guard_test_finance").performClick()
     waitUntil { viewModel.uiState.value.banner?.message?.contains("مسموح") == true }
@@ -153,12 +155,13 @@ class LocalDemoShellUiTest {
     composeRule.onNodeWithTag("local_system_list").performScrollToNode(hasTestTag("open_legacy_cloud_flow_button"))
     composeRule.onNodeWithTag("open_legacy_cloud_flow_button").assertIsDisplayed()
 
-    // Diagnostics panel displays dynamic schema version 8 and migration chain text
+    // Diagnostics panel displays dynamic schema version 8 and migration chain text through MIGRATION_7_8
     composeRule.onNodeWithTag("local_system_list").performScrollToNode(hasTestTag("system_diagnostics_toggle"))
     composeRule.onNodeWithTag("system_diagnostics_toggle").performClick()
     composeRule.mainClock.advanceTimeBy(500L)
     composeRule.waitForIdle()
     composeRule.onNode(hasText("MIGRATION_6_7", substring = true)).assertIsDisplayed()
+    composeRule.onNode(hasText("MIGRATION_7_8", substring = true)).assertIsDisplayed()
     composeRule.onNode(hasText("الإصدار 8", substring = true)).assertIsDisplayed()
   }
 }

@@ -123,6 +123,8 @@ object AcademicChangeVisibilityPolicy {
       }
       if (entry.eventType == AcademicChangeEventType.STUDENT_TRANSFERRED) {
         return entry.copy(
+          previousValue = null,
+          newValue = null,
           reasonAr = null,
         )
       }

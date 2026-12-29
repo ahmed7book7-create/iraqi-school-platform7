@@ -17,7 +17,7 @@
 - `TEST-A07`: منع تسريب تفاصيل درجات المواد الأخرى عبر `local_academic_change_logs` (`GRADE_CREATED`/`GRADE_UPDATED` محجوبة كلياً عن غير المالك، وأحداث `EXAM_APPROVED_LOCKED`/`EXAM_REOPENED` تظهر دون أرقام فردية).
 
 ### قرار B — البيانات الشخصية والملاحظات الصفية
-- `TEST-B01`: في مخرج `StudentAcademicProfileRepository` لـ `TEACHER` -> القيم `guardianPhone`, `address`, `student.notes` تساوي **`null`** دائماً (مفحوصة على مستوى المستودع وليس الواجهة).
+- `TEST-B01`: في مخرج `StudentAcademicProfileRepository` لـ `TEACHER` -> `sensitiveContact == null` (يشمل `guardianName`, `guardianPhone`, `address`, `studentNotes`, `dateOfBirthIso`)، وفي مخرجي `StudentManagementRepository.observeStudents` و`getStudentById` تُحجب `guardianName`, `guardianPhone`, `address`, `notes` إلى `""` دائماً (مفحوصة على مستوى المستودع وليس الواجهة).
 - `TEST-B02`: تبقى البيانات الأساسية (`fullName`, `studentCode`, `gender`, `gradeLevelNameAr`, `sectionNameAr`, `academicYearLabel`, `enrollmentStatus`) متاحة للمعلم.
 - `TEST-B03`: `classroom_notes` الخاصة بمعلم `science` لا تظهر إطلاقاً في مخرج ملف الطالب عند فتحه من قِبل معلم `math`.
 - `TEST-B04`: `PRINCIPAL` و`VICE_PRINCIPAL` يحصلان على بيانات الاتصال والملاحظات الصفية كاملة.
@@ -38,7 +38,7 @@
 
 ### قرار E — الأعوام الدراسية السابقة والأدوار غير الأكاديمية
 - `TEST-E01`: طلب `TEACHER` للملف الأكاديمي لعام دراسي غير حالي (`academicYearId != current`) -> يرجع **`Denied`** من داخل المستودع.
-- `TEST-E02`: `TEACHER` يرى فقط سجلات `local_student_enrollments` للعام الحالي، بينما `PRINCIPAL` و`VICE_PRINCIPAL` يريان السجل التاريخي لجميع الأعوام.
+- `TEST-E02`: `TEACHER` يرى فقط الموضع الحالي للطالب ضمن العام الدراسي الحالي في `enrollmentHistory` (`DEC-02` الخيار أ)، بينما `PRINCIPAL` و`VICE_PRINCIPAL` و`ADMIN_STAFF` يرون السجل التاريخي لجميع الأعوام.
 - `TEST-E03`: `TEACHER` غير مرتبط / `TRANSFERRED` / مؤرشف -> `EmptyBlockedScope` (`Denied`).
 - `TEST-E04`: `TEACHER` في حالة `ON_LEAVE` -> `READ_ONLY` فقط، وتُرفض أي عملية كتابة.
 - `TEST-E05`: `ACCOUNTANT` و`TECH_ADMIN` -> `Denied` على جميع مسارات الملف الأكاديمي وسجل التغييرات.
@@ -56,8 +56,8 @@
 
 | الرقم | المخاطرة / النقطة غير المحسومة | الأثر | الإجراء المطلوب قبل / أثناء C4.2–C4.4 |
 |---|---|---|---|
-| **R1** | تبعية `StudentManagementRepository.observeStudents` التي تعيد حالياً `guardianPhone`, `address`, `notes` للمعلم خارج شاشة الملف الموحد | متوسط (تفاوت بين شاشة إدارة الطلاب وشاشة الملف الموحد) | الإبقاء على `StudentManagementRepository` كما هو في `C4.1/C4.2`، وتأكيد هل نُطبّق نفس الإخفاء على شاشة إدارة الطلاب لاحقاً دون كسر اختبارات `C3` |
-| **R2** | حقل `guardianName` للمعلم في الملف الموحد | منخفض | القرار B نصّ على إخفاء `guardianPhone` و`address` و`student.notes`. جرى افتراض إخفاء `guardianName` افتراضياً في العقد تطبيقاً لمبدأ أقل امتياز — يحتاج تأكيداً بسيطاً قبل `C4.4` إن أراد المالك إظهار اسم ولي الأمر فقط |
+| **R1** | تبعية `StudentManagementRepository.observeStudents` و`getStudentById` خارج شاشة الملف الموحد | **محسوم وموحّد** | طُبّق نفس حجب `guardianName`, `guardianPhone`, `address`, `notes` للمعلم عبر `StudentManagementRepository.observeStudents` و`getStudentById` و`StudentAcademicProfileRepository.observeStudentProfile` |
+| **R2** | حقل `guardianName` للمعلم في الملف الموحد وإدارة الطلاب | **محسوم (الخيار أ)** | اعتُمد رسمياً حجب `guardianName` عن `TEACHER` إلى جانب `guardianPhone` و`address` و`notes` تطبيقاً لمبدأ أقل امتياز، وتوحيد الحجب عبر المسارات الثلاثة |
 | **R3** | بيانات التشغيل الفعلية على الأجهزة عند فرض `UNIQUE(academicYearId, sectionId, subjectId)` | عالٍ عند وجود تكرار فعلي | إلزامية تشغيل استعلام `Pre-flight` قبل إعادة بناء جدول `local_teacher_assignments`؛ وإيقاف فرض القيد وتصدير تقرير تعارضات عند وجود أي تكرار |
 | **R4** | معالجة الطالب `std_demo_07` ذي الحالة `TRANSFERRED` في `Backfill` الخاص بـ `MIGRATION_7_8` | متوسط | التأكد في `C4.2` من حفظ حالته كـ `TRANSFERRED_OUT` دون تحويله بالخطأ إلى `ACTIVE` |
 | **R5** | غياب سياسة أوزان رسمية (يومي/شهري/نصف السنة/نهائي) | متوقع (مغطى بقرار D) | الإبقاء على `officialFinalGpaPercent = null` والتمييز الصريح للمؤشرات التحليلية غير الموزونة إلى حين اعتماد سياسة وزارية/مدرسية |

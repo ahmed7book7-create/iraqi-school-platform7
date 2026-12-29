@@ -447,6 +447,14 @@ interface StudentDao {
   @Query("UPDATE local_students SET isArchived = :archived, updatedAtEpochMs = :updatedAt WHERE id = :id AND schoolId = :schoolId")
   suspend fun setStudentArchived(schoolId: String, id: String, archived: Boolean, updatedAt: Long): Int
 
+  @Query("UPDATE local_students SET enrollmentStatus = :enrollmentStatus, updatedAtEpochMs = :updatedAt WHERE id = :id AND schoolId = :schoolId")
+  suspend fun updateStudentEnrollmentStatus(
+    schoolId: String,
+    id: String,
+    enrollmentStatus: String,
+    updatedAt: Long,
+  ): Int
+
   @Query("DELETE FROM local_students WHERE id = :id AND schoolId = :schoolId")
   suspend fun deleteStudent(schoolId: String, id: String): Int
 
@@ -492,8 +500,23 @@ interface P22SeedDao {
   @Insert(onConflict = OnConflictStrategy.ABORT)
   suspend fun insertStudents(items: List<LocalStudentEntity>)
 
+  @Insert(onConflict = OnConflictStrategy.ABORT)
+  suspend fun insertStudentEnrollments(items: List<LocalStudentEnrollmentEntity>)
+
+  @Query("SELECT * FROM local_students WHERE schoolId = :schoolId AND isDemoData = 1")
+  suspend fun getDemoStudents(schoolId: String): List<LocalStudentEntity>
+
+  @Query("SELECT COUNT(*) FROM local_student_enrollments WHERE schoolId = :schoolId AND studentId = :studentId")
+  suspend fun countEnrollmentsForStudent(schoolId: String, studentId: String): Int
+
+  @Query("SELECT COUNT(*) FROM local_student_enrollments WHERE schoolId = :schoolId AND studentId = :studentId AND isCurrent = 1")
+  suspend fun countCurrentEnrollmentsForStudent(schoolId: String, studentId: String): Int
+
   @Query("SELECT id FROM local_academic_years WHERE schoolId = :schoolId ORDER BY isCurrent DESC LIMIT 1")
   suspend fun findCurrentAcademicYearId(schoolId: String): String?
+
+  @Query("SELECT startDateIso FROM local_academic_years WHERE schoolId = :schoolId ORDER BY isCurrent DESC LIMIT 1")
+  suspend fun findCurrentAcademicYearStartDate(schoolId: String): String?
 
   @Query("SELECT COUNT(*) FROM local_grade_levels WHERE schoolId = :schoolId")
   suspend fun countGradeLevels(schoolId: String): Int
@@ -507,9 +530,59 @@ interface P22SeedDao {
     teachers: List<LocalTeacherEntity>,
     assignments: List<LocalTeacherAssignmentEntity>,
     students: List<LocalStudentEntity>,
+    enrollments: List<LocalStudentEnrollmentEntity>,
     auditLog: LocalAuditLogEntity,
+    fallbackStartDateIso: String,
+    recordedByProfileId: String,
+    recordedByRole: String,
+    nowEpochMs: Long,
   ): Boolean {
-    if (getSeedMetadata(seedMeta.seedKey) != null) return false
+    if (getSeedMetadata(seedMeta.seedKey) != null) {
+      val missingDemoEnrollments = getDemoStudents(seedMeta.schoolId).mapNotNull { student ->
+        if (countEnrollmentsForStudent(seedMeta.schoolId, student.id) > 0) return@mapNotNull null
+        if (countCurrentEnrollmentsForStudent(seedMeta.schoolId, student.id) > 0) return@mapNotNull null
+        val mappedStatus = when (student.enrollmentStatus) {
+          "TRANSFERRED" -> "TRANSFERRED_OUT"
+          else -> student.enrollmentStatus
+        }
+        val isCurrent = student.enrollmentStatus == "ACTIVE" && !student.isArchived
+        val reasonAr = when {
+          student.enrollmentStatus == "ACTIVE" && !student.isArchived ->
+            "استكمال قيد تجريبي أولي متزامن مع بيانات العرض دون تعديل السجل الأصلي."
+          student.enrollmentStatus == "ACTIVE" && student.isArchived ->
+            "استكمال قيد تجريبي لطالب مؤرشف بحالة ACTIVE؛ أُبقي isCurrent=0 وendDateIso=NULL."
+          student.enrollmentStatus == "TRANSFERRED" ->
+            "استكمال قيد تجريبي لطالب منقول؛ أُبقي endDateIso=NULL لعدم توفر تاريخ نقل صريح."
+          student.enrollmentStatus == "WITHDRAWN" ->
+            "استكمال قيد تجريبي لطالب منسحب؛ أُبقي endDateIso=NULL لعدم توفر تاريخ انسحاب صريح."
+          student.enrollmentStatus == "GRADUATED" ->
+            "استكمال قيد تجريبي لطالب متخرج؛ أُبقي endDateIso=NULL لعدم توفر تاريخ تخرج صريح."
+          else ->
+            "استكمال قيد تجريبي محافظ دون اختلاق تواريخ انتهاء."
+        }
+        val idSuffix = student.id.removePrefix("std_demo_")
+        LocalStudentEnrollmentEntity(
+          id = "enr_demo_$idSuffix",
+          schoolId = seedMeta.schoolId,
+          studentId = student.id,
+          academicYearId = student.academicYearId,
+          gradeLevelId = student.gradeLevelId,
+          sectionId = student.sectionId,
+          enrollmentStatus = mappedStatus,
+          startDateIso = fallbackStartDateIso,
+          endDateIso = null,
+          isCurrent = isCurrent,
+          reasonAr = reasonAr,
+          recordedByProfileId = recordedByProfileId,
+          recordedByRole = recordedByRole,
+          createdAtEpochMs = nowEpochMs,
+          updatedAtEpochMs = nowEpochMs,
+        )
+      }
+      if (missingDemoEnrollments.isEmpty()) return false
+      insertStudentEnrollments(missingDemoEnrollments)
+      return true
+    }
     if (countGradeLevels(seedMeta.schoolId) > 0) return false
     insertGradeLevels(gradeLevels)
     insertSections(sections)
@@ -517,6 +590,7 @@ interface P22SeedDao {
     insertTeachers(teachers)
     insertAssignments(assignments)
     insertStudents(students)
+    insertStudentEnrollments(enrollments)
     insertSeedMetadata(seedMeta)
     insertAuditLog(auditLog)
     return true

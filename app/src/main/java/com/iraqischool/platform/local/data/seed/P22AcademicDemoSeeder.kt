@@ -6,14 +6,18 @@ import com.iraqischool.platform.local.data.db.LocalAuditLogEntity
 import com.iraqischool.platform.local.data.db.LocalGradeLevelEntity
 import com.iraqischool.platform.local.data.db.LocalSectionEntity
 import com.iraqischool.platform.local.data.db.LocalSeedMetadataEntity
+import com.iraqischool.platform.local.data.db.LocalStudentEnrollmentEntity
 import com.iraqischool.platform.local.data.db.LocalStudentEntity
 import com.iraqischool.platform.local.data.db.LocalSubjectEntity
 import com.iraqischool.platform.local.data.db.LocalTeacherAssignmentEntity
 import com.iraqischool.platform.local.data.db.LocalTeacherEntity
 import com.iraqischool.platform.local.data.db.P22SeedDao
+import com.iraqischool.platform.local.model.CalendarDateUtils
+import com.iraqischool.platform.local.model.LocalDateValidator
 import com.iraqischool.platform.local.model.StudentEnrollmentStatus
 import com.iraqischool.platform.local.model.StudentGender
 import com.iraqischool.platform.local.model.TeacherEmploymentStatus
+import com.iraqischool.platform.local.model.academicprofile.EnrollmentRecordStatus
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -146,6 +150,51 @@ class P22AcademicDemoSeeder(
       LocalStudentEntity("std_demo_08", schoolId, yearId, "grade_demo_s4", "sec_demo_s4_a", "STD-DEMO-108", "سارة عمار (تجريبي)", StudentGender.FEMALE.name, "2010-04-30", "عمار فيصل", "07800000108", "الكرادة - محلة 901", StudentEnrollmentStatus.ACTIVE.name, "", false, true, now, now),
     )
 
+    val yearStartDateIso = seedDao.findCurrentAcademicYearStartDate(schoolId)
+      ?.takeIf { LocalDateValidator.isValidIsoDate(it) }
+      ?: CalendarDateUtils.todayIsoFromEpochMs(now)
+
+    val enrollments = students.map { student ->
+      val status = StudentEnrollmentStatus.fromWire(student.enrollmentStatus)
+      val mappedEnrollmentStatus = when (status) {
+        StudentEnrollmentStatus.ACTIVE -> EnrollmentRecordStatus.ACTIVE
+        StudentEnrollmentStatus.TRANSFERRED -> EnrollmentRecordStatus.TRANSFERRED_OUT
+        StudentEnrollmentStatus.WITHDRAWN -> EnrollmentRecordStatus.WITHDRAWN
+        StudentEnrollmentStatus.GRADUATED -> EnrollmentRecordStatus.GRADUATED
+      }
+      val isCurrent = status == StudentEnrollmentStatus.ACTIVE && !student.isArchived
+      val reasonAr = when {
+        status == StudentEnrollmentStatus.TRANSFERRED ->
+          "بيان تجريبي لطالب منقول؛ أُبقي endDateIso=NULL لعدم توفر تاريخ نقل صريح."
+        status == StudentEnrollmentStatus.WITHDRAWN ->
+          "بيان تجريبي لطالب منسحب؛ أُبقي endDateIso=NULL لعدم توفر تاريخ انسحاب صريح."
+        status == StudentEnrollmentStatus.GRADUATED ->
+          "بيان تجريبي لطالب متخرج؛ أُبقي endDateIso=NULL لعدم توفر تاريخ تخرج صريح."
+        student.isArchived ->
+          "بيان تجريبي لطالب مؤرشف بحالة ACTIVE؛ أُبقي isCurrent=0 وendDateIso=NULL."
+        else ->
+          "قيد أولي تجريبي متزامن مع بيانات العرض."
+      }
+      val idSuffix = student.id.removePrefix("std_demo_")
+      LocalStudentEnrollmentEntity(
+        id = "enr_demo_$idSuffix",
+        schoolId = schoolId,
+        studentId = student.id,
+        academicYearId = student.academicYearId,
+        gradeLevelId = student.gradeLevelId,
+        sectionId = student.sectionId,
+        enrollmentStatus = mappedEnrollmentStatus.name,
+        startDateIso = yearStartDateIso,
+        endDateIso = null,
+        isCurrent = isCurrent,
+        reasonAr = reasonAr,
+        recordedByProfileId = IraqiDemoSchoolSeeder.PRINCIPAL_PROFILE_ID,
+        recordedByRole = SchoolRole.PRINCIPAL.name,
+        createdAtEpochMs = now,
+        updatedAtEpochMs = now,
+      )
+    }
+
     val seedMeta = LocalSeedMetadataEntity(
       seedKey = SEED_KEY_P22_V1,
       schoolId = schoolId,
@@ -160,7 +209,7 @@ class P22AcademicDemoSeeder(
       module = "P22_FOUNDATION",
       action = "SEED_ACADEMIC_STRUCTURE",
       allowed = true,
-      summaryAr = "تمت تهيئة بيانات تجريبية اصطناعية لمرة واحدة: 4 صفوف، 6 شعب، 5 مواد، 4 معلمين، 6 إسنادات، و8 طلاب.",
+      summaryAr = "تمت تهيئة بيانات تجريبية اصطناعية لمرة واحدة: 4 صفوف، 6 شعب، 5 مواد، 4 معلمين، 6 إسنادات، 8 طلاب، و8 قيود طلابية.",
       createdAtEpochMs = now,
     )
 
@@ -172,7 +221,12 @@ class P22AcademicDemoSeeder(
       teachers = teachers,
       assignments = assignments,
       students = students,
+      enrollments = enrollments,
       auditLog = audit,
+      fallbackStartDateIso = yearStartDateIso,
+      recordedByProfileId = IraqiDemoSchoolSeeder.PRINCIPAL_PROFILE_ID,
+      recordedByRole = SchoolRole.PRINCIPAL.name,
+      nowEpochMs = now,
     )
   }
 
