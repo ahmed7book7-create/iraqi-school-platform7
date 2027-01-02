@@ -4,10 +4,12 @@ import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -151,17 +153,10 @@ class LocalDemoShellUiTest {
     composeRule.onNodeWithTag("guard_test_finance").performClick()
     waitUntil { viewModel.uiState.value.banner?.message?.contains("مسموح") == true }
 
-    // Legacy cloud flow button remains accessible inside System -> Diagnostics
-    composeRule.onNodeWithTag("local_system_list").performScrollToNode(hasTestTag("open_legacy_cloud_flow_button"))
-    composeRule.onNodeWithTag("open_legacy_cloud_flow_button").assertIsDisplayed()
-
-    // Diagnostics panel displays dynamic schema version 8 and migration chain text through MIGRATION_7_8
-    composeRule.onNodeWithTag("local_system_list").performScrollToNode(hasTestTag("system_diagnostics_toggle"))
-    composeRule.onNodeWithTag("system_diagnostics_toggle").performClick()
-    composeRule.mainClock.advanceTimeBy(500L)
-    composeRule.waitForIdle()
-    composeRule.onNode(hasText("MIGRATION_6_7", substring = true)).assertIsDisplayed()
-    composeRule.onNode(hasText("MIGRATION_7_8", substring = true)).assertIsDisplayed()
-    composeRule.onNode(hasText("الإصدار 8", substring = true)).assertIsDisplayed()
+    // Normal promotional demo hides legacy cloud flow button and engineering diagnostics by default
+    composeRule.onNodeWithTag("open_legacy_cloud_flow_button").assertDoesNotExist()
+    composeRule.onNodeWithTag("system_diagnostics_toggle").assertDoesNotExist()
+    composeRule.onAllNodesWithText("MIGRATION_1_2", substring = true).assertCountEquals(0)
+    composeRule.onAllNodesWithText("MIGRATION_8_9", substring = true).assertCountEquals(0)
   }
 }

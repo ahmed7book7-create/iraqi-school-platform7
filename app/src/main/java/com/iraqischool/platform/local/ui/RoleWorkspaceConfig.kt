@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.iraqischool.platform.core.model.SchoolRole
 import com.iraqischool.platform.local.model.SchoolModule
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
+import com.iraqischool.platform.local.ui.audit.AuditAccessPolicy
 import com.iraqischool.platform.ui.components.AppIcons
 import java.util.Locale
 
@@ -21,7 +22,7 @@ enum class SystemWorkspaceSection(
   val labelAr: String,
   val testTag: String,
 ) {
-  AUDIT_LOG("السجل", "system_tab_audit_log"),
+  AUDIT_LOG("التدقيق", "system_tab_audit_log"),
   LOCAL_ROLES("الأدوار", "system_tab_roles"),
   APPEARANCE("المظهر", "system_tab_preferences"),
   DIAGNOSTICS("التشخيص", "system_tab_diagnostics"),
@@ -112,6 +113,12 @@ object RoleWorkspaceConfig {
           OverflowAction.OpenEditSchool,
           OverflowAction.OpenAddAcademicYear,
           -> role == SchoolRole.PRINCIPAL
+          is OverflowAction.OpenSystemSection ->
+            if (action.section == SystemWorkspaceSection.AUDIT_LOG) {
+              AuditAccessPolicy.canViewSchoolAuditLog(role)
+            } else {
+              true
+            }
           else -> true
         }
       }
@@ -126,7 +133,7 @@ object RoleWorkspaceConfig {
   }
 
   private fun topBarTitleFor(role: SchoolRole): String = when (role) {
-    SchoolRole.PRINCIPAL -> "إدارة المدرسة"
+    SchoolRole.PRINCIPAL -> "لوحة القيادة"
     SchoolRole.VICE_PRINCIPAL -> "المتابعة الأكاديمية"
     SchoolRole.TEACHER -> "مساحة المعلم"
     SchoolRole.ADMIN_STAFF -> "الشؤون الإدارية"
@@ -139,7 +146,7 @@ object RoleWorkspaceConfig {
     SchoolRole.VICE_PRINCIPAL -> "الحضور، الامتحانات، والمهام الأكاديمية"
     SchoolRole.TEACHER -> "الحضور، الدرجات، والأدوات الصفية المسندة"
     SchoolRole.ADMIN_STAFF -> "شؤون الطلبة والمراسلات والعمليات اليومية"
-    SchoolRole.ACCOUNTANT -> "الإيرادات، المصروفات، الفواتير، والسندات"
+    SchoolRole.ACCOUNTANT -> "الإيرادات، المصروفات، السندات، والتقارير المالية"
     SchoolRole.TECH_ADMIN -> "جودة البيانات، التدقيق، وسلامة النظام"
   }
 
@@ -505,13 +512,15 @@ object RoleWorkspaceConfig {
       testTag = "overflow_role_switcher_sheet",
     )
     if (role != SchoolRole.PRINCIPAL && role != SchoolRole.TECH_ADMIN) {
-      items += OverflowMenuItemSpec(
-        id = "audit_log",
-        labelAr = "سجل النشاط المحلي",
-        icon = AppIcons.security,
-        action = OverflowAction.OpenSystemSection(SystemWorkspaceSection.AUDIT_LOG),
-        testTag = "overflow_audit_log",
-      )
+      if (AuditAccessPolicy.canViewSchoolAuditLog(role)) {
+        items += OverflowMenuItemSpec(
+          id = "audit_log",
+          labelAr = "مركز التدقيق والمساءلة",
+          icon = AppIcons.security,
+          action = OverflowAction.OpenSystemSection(SystemWorkspaceSection.AUDIT_LOG),
+          testTag = "overflow_audit_log",
+        )
+      }
       items += OverflowMenuItemSpec(
         id = "diagnostics",
         labelAr = "أدوات التشخيص والفحص",

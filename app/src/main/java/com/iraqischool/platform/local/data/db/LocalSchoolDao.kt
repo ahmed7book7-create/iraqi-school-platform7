@@ -16,6 +16,9 @@ interface LocalSchoolDao {
   @Query("SELECT * FROM local_schools WHERE id = :schoolId LIMIT 1")
   suspend fun getSchoolById(schoolId: String): LocalSchoolEntity?
 
+  @Query("SELECT * FROM local_schools WHERE id = :schoolId LIMIT 1")
+  fun observeSchoolById(schoolId: String): Flow<LocalSchoolEntity?>
+
   @Query("SELECT COUNT(*) FROM local_schools")
   suspend fun countSchools(): Int
 
@@ -35,6 +38,23 @@ interface LocalSchoolDao {
     schoolId: String,
     name: String,
     district: String,
+    updatedAtEpochMs: Long,
+  ): Int
+
+  @Query(
+    """
+    UPDATE local_schools
+    SET schoolType = :schoolType,
+        schoolTypeLocked = 1,
+        schoolTypeConfiguredAtEpochMs = :configuredAtEpochMs,
+        updatedAtEpochMs = :updatedAtEpochMs
+    WHERE id = :schoolId AND schoolTypeLocked = 0
+    """,
+  )
+  suspend fun configureSchoolTypeLocked(
+    schoolId: String,
+    schoolType: String,
+    configuredAtEpochMs: Long,
     updatedAtEpochMs: Long,
   ): Int
 

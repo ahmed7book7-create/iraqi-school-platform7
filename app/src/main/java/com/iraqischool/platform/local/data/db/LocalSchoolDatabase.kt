@@ -72,7 +72,7 @@ abstract class LocalSchoolDatabase : RoomDatabase() {
 
   companion object {
     const val DATABASE_NAME = "iraqi_school_local.db"
-    const val SCHEMA_VERSION = 8
+    const val SCHEMA_VERSION = 9
 
     private val foreignKeysCallback = object : Callback() {
       override fun onCreate(db: SupportSQLiteDatabase) {

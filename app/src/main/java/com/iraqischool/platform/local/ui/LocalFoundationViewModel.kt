@@ -15,8 +15,11 @@ import com.iraqischool.platform.local.model.LocalSchoolInfo
 import com.iraqischool.platform.local.model.LocalSeedStatus
 import com.iraqischool.platform.local.model.ModuleAction
 import com.iraqischool.platform.local.model.SchoolModule
+import com.iraqischool.platform.local.model.SchoolType
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.session.LocalSessionSnapshot
+import com.iraqischool.platform.local.ui.audit.AuditAccessPolicy
+import com.iraqischool.platform.local.ui.audit.AuditDisplayMapper
 import com.iraqischool.platform.ui.FeedbackTone
 import com.iraqischool.platform.ui.UserFeedbackBanner
 import com.iraqischool.platform.ui.arabicLabel
@@ -30,7 +33,10 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -45,6 +51,7 @@ data class LocalFoundationUiState(
   val roleProfiles: List<LocalRoleProfile> = emptyList(),
   val activeSession: LocalSessionSnapshot = LocalSessionSnapshot(),
   val auditLogs: List<LocalAuditEntry> = emptyList(),
+  val totalAuditLogsCount: Int = 0,
   val seedStatus: LocalSeedStatus? = null,
   val lastSeedInsertedNow: Boolean = false,
   val isSwitchingRole: Boolean = false,
@@ -57,6 +64,9 @@ data class LocalFoundationUiState(
       val profileId = activeSession.activeProfileId?.takeIf { it.isNotBlank() } ?: return null
       return roleProfiles.firstOrNull { it.id == profileId }
     }
+
+  val needsSchoolTypeSetup: Boolean
+    get() = school != null && !school.schoolTypeLocked
 }
 
 /**
@@ -74,6 +84,7 @@ class LocalFoundationViewModel(
   private val p26DemoSeeder: com.iraqischool.platform.local.data.seed.P26DemoSeeder? = null,
   private val p32TeacherLinksSeeder: com.iraqischool.platform.local.data.seed.P32TeacherLinksDemoSeeder? = null,
   private val dashboardRepository: LocalDashboardRepository? = null,
+  private val requireInitialSchoolTypeSelection: Boolean = false,
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(LocalFoundationUiState())
@@ -99,13 +110,27 @@ class LocalFoundationViewModel(
         }
       },
     ) {
-      val seedResult = repository.ensureDemoSchoolSeeded()
+      val existingSchool = repository.observePrimarySchool().first()
+      val isFreshSetupRequired = requireInitialSchoolTypeSelection && existingSchool == null
+      val seedResult = if (isFreshSetupRequired) {
+        repository.ensureDemoSchoolSeeded(
+          schoolType = SchoolType.PRIVATE,
+          lockSchoolType = false,
+        )
+      } else {
+        repository.ensureDemoSchoolSeeded()
+      }
       p22AcademicSeeder?.ensureSeeded(seedResult.schoolId)
+      p32TeacherLinksSeeder?.ensureSeeded(seedResult.schoolId)
       p23RecordsSeeder?.ensureSeeded(seedResult.schoolId)
       p24CalendarTasksSeeder?.ensureSeeded(seedResult.schoolId)
-      p25DemoSeeder?.ensureSeeded(seedResult.schoolId)
+      val persistedSchool = repository.observePrimarySchool().first()
+      val shouldDeferFinanceSeed = persistedSchool != null && !persistedSchool.schoolTypeLocked
+      if (!shouldDeferFinanceSeed) {
+        val activeType = persistedSchool?.schoolType ?: SchoolType.PRIVATE
+        p25DemoSeeder?.ensureSeeded(seedResult.schoolId, activeType)
+      }
       p26DemoSeeder?.ensureSeeded(seedResult.schoolId)
-      p32TeacherLinksSeeder?.ensureSeeded(seedResult.schoolId)
       sessionManager.initializeIfMissing(
         schoolId = seedResult.schoolId,
         defaultProfileId = seedResult.defaultPrincipalProfileId,
@@ -114,19 +139,44 @@ class LocalFoundationViewModel(
 
       val schoolFlow = repository.observePrimarySchool().filterNotNull()
       val combinedFlow = schoolFlow.flatMapLatest { school ->
+        val auditFlow = sessionManager.sessionFlow
+          .map { AuditAccessPolicy.canViewSchoolAuditLog(it.activeRole) }
+          .distinctUntilChanged()
+          .flatMapLatest { canViewAudit ->
+            if (canViewAudit) {
+              repository.observeRecentAuditLogs(
+                schoolId = school.id,
+                limit = AuditDisplayMapper.MAX_DISPLAY_LOGS,
+              ).map { logs ->
+                logs to repository.countAuditLogs(school.id)
+              }
+            } else {
+              flowOf(emptyList<LocalAuditEntry>() to 0)
+            }
+          }
+
         combine(
           repository.observeAcademicYears(school.id),
           repository.observeRoleProfiles(school.id),
           sessionManager.sessionFlow,
-          repository.observeRecentAuditLogs(school.id),
+          auditFlow,
           repository.observeLatestSeedStatus(),
-        ) { years, profiles, session, logs, seedStatus ->
-          FoundationSnapshot(school, years, profiles, session, logs, seedStatus)
+        ) { years, profiles, session, auditPair, seedStatus ->
+          FoundationSnapshot(
+            school = school,
+            years = years,
+            profiles = profiles,
+            session = session,
+            logs = auditPair.first,
+            totalLogsCount = auditPair.second,
+            seedStatus = seedStatus,
+          )
         }
       }
 
       var dashboardStarted = false
       combinedFlow.collect { snap ->
+        val canViewAudit = AuditAccessPolicy.canViewSchoolAuditLog(snap.session.activeRole)
         _uiState.update { current ->
           val nextDashboard = when (val ds = current.dashboardState) {
             is LocalDashboardState.Ready -> {
@@ -143,12 +193,13 @@ class LocalFoundationViewModel(
             academicYears = snap.years,
             roleProfiles = snap.profiles,
             activeSession = snap.session,
-            auditLogs = snap.logs,
+            auditLogs = if (canViewAudit) snap.logs else emptyList(),
+            totalAuditLogsCount = if (canViewAudit) snap.totalLogsCount else 0,
             seedStatus = snap.seedStatus,
             dashboardState = nextDashboard,
           )
         }
-        if (!dashboardStarted) {
+        if (!dashboardStarted && snap.school.schoolTypeLocked) {
           dashboardStarted = true
           startDashboardObservation()
         }
@@ -207,6 +258,36 @@ class LocalFoundationViewModel(
 
   fun retryDashboard() {
     startDashboardObservation()
+  }
+
+  fun confirmInitialSchoolType(schoolType: SchoolType) {
+    val state = _uiState.value
+    val school = state.school ?: return
+    if (school.schoolTypeLocked) return
+    launchSafeMutation(
+      operation = "foundation_confirm_school_type",
+      inFlightGuard = mutationGuard,
+      successMessage = "تم اعتماد نوع المدرسة «${schoolType.labelAr}» وقفله بنجاح.",
+      onSavingChanged = { saving -> _uiState.update { it.copy(isSaving = saving) } },
+      onBanner = { banner -> _uiState.update { it.copy(banner = banner) } },
+      onSuccess = {
+        viewModelScope.launch {
+          p25DemoSeeder?.ensureSeeded(school.id, schoolType)
+          startDashboardObservation()
+        }
+      },
+    ) {
+      val principalId = repository.getProfileForRole(school.id, SchoolRole.PRINCIPAL)?.id
+        ?: state.activeProfile?.id
+        ?: state.activeSession.activeProfileId
+        ?: "profile_demo_principal"
+      repository.configureSchoolTypeInitial(
+        schoolId = school.id,
+        actorRole = SchoolRole.PRINCIPAL,
+        actorProfileId = principalId,
+        schoolType = schoolType,
+      )
+    }
   }
 
   fun switchRole(role: SchoolRole) {
@@ -425,6 +506,7 @@ class LocalFoundationViewModel(
     val profiles: List<LocalRoleProfile>,
     val session: LocalSessionSnapshot,
     val logs: List<LocalAuditEntry>,
+    val totalLogsCount: Int,
     val seedStatus: LocalSeedStatus?,
   )
 
@@ -446,6 +528,7 @@ class LocalFoundationViewModel(
         p26DemoSeeder = container.p26DemoSeeder,
         p32TeacherLinksSeeder = container.p32TeacherLinksSeeder,
         dashboardRepository = container.dashboardRepository,
+        requireInitialSchoolTypeSelection = true,
       ) as T
     }
   }

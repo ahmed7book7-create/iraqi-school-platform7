@@ -31,13 +31,13 @@ enum class SchoolModule(
     isImplementedInP21 = true,
   ),
   ATTENDANCE_ABSENCE(
-    titleAr = "الحضور والغياب",
+    titleAr = "الغياب والحضور",
     subtitleAr = "الرصد اليومي، التأخر والإجازات، نسب المواظبة",
     targetPhase = "P2.3",
     isImplementedInP21 = true,
   ),
   GRADES_EXAMS(
-    titleAr = "الدرجات والامتحانات",
+    titleAr = "الإحصاء الدراسي",
     subtitleAr = "الاختبارات، الرصد، حساب المعدلات واعتماد الدرجات النهائية",
     targetPhase = "P2.3",
     isImplementedInP21 = true,
@@ -50,7 +50,7 @@ enum class SchoolModule(
   ),
   FINANCIAL_MANAGEMENT(
     titleAr = "الإدارة المالية",
-    subtitleAr = "الأقساط، الفواتير، الدفعات، المصروفات والأرصدة (حصرية)",
+    subtitleAr = "الإيرادات، المصروفات، السندات، والأقساط (حسب نوع المدرسة)",
     targetPhase = "P2.5",
     isImplementedInP21 = true,
   ),
@@ -84,6 +84,28 @@ enum class ModuleAction {
   EXPORT,
 }
 
+enum class SchoolType(val labelAr: String, val shortLabelAr: String, val descriptionAr: String) {
+  PRIVATE(
+    labelAr = "مدرسة أهلية",
+    shortLabelAr = "أهلية",
+    descriptionAr = "تفعيل الأقساط الدراسية وفواتير الطلاب والخصومات والدفعات إلى جانب المالية العامة.",
+  ),
+  GOVERNMENT(
+    labelAr = "مدرسة حكومية",
+    shortLabelAr = "حكومية",
+    descriptionAr = "تعطيل نظام الأقساط والفواتير الجديدة مع الإبقاء على المالية العامة (المنح، المصروفات، السندات، والتقارير).",
+  ),
+  ;
+
+  companion object {
+    fun fromWireValue(raw: String?): SchoolType? = when (raw?.trim()) {
+      PRIVATE.name -> PRIVATE
+      GOVERNMENT.name -> GOVERNMENT
+      else -> null
+    }
+  }
+}
+
 sealed interface LocalAccessDecision {
   data object Allowed : LocalAccessDecision
   data class Denied(
@@ -114,6 +136,9 @@ data class LocalSchoolInfo(
   val seedVersion: Int,
   val createdAtEpochMs: Long,
   val updatedAtEpochMs: Long,
+  val schoolType: SchoolType = SchoolType.PRIVATE,
+  val schoolTypeLocked: Boolean = true,
+  val schoolTypeConfiguredAtEpochMs: Long? = null,
 )
 
 data class LocalAcademicYear(

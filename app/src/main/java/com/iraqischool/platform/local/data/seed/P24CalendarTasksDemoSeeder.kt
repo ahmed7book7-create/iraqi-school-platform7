@@ -42,6 +42,17 @@ class P24CalendarTasksDemoSeeder(
     val techAdmin = profileFor(SchoolRole.TECH_ADMIN)
 
     val now = nowEpochMsProvider()
+    val today = DemoSeedDates.todayIso(now)
+    val yearWindow = DemoSeedDates.currentIraqiAcademicYear(today)
+
+    val holidayDateIso = DemoSeedDates.clampIso(DemoSeedDates.offset(today, 1), yearWindow.startDateIso, yearWindow.endDateIso)
+    val assemblyStartIso = DemoSeedDates.clampIso(DemoSeedDates.offset(today, -7), yearWindow.startDateIso, yearWindow.endDateIso)
+    val assemblyRecurrenceEndIso = DemoSeedDates.clampIso(DemoSeedDates.offset(today, 120), assemblyStartIso, yearWindow.endDateIso)
+    val parentsDayIso = DemoSeedDates.clampIso(DemoSeedDates.offset(today, 2), yearWindow.startDateIso, yearWindow.endDateIso)
+    val scienceFairStartIso = DemoSeedDates.clampIso(DemoSeedDates.offset(today, 5), yearWindow.startDateIso, yearWindow.endDateIso)
+    val scienceFairEndIso = DemoSeedDates.clampIso(DemoSeedDates.offset(today, 6), scienceFairStartIso, yearWindow.endDateIso)
+    val breakStartIso = DemoSeedDates.clampIso(DemoSeedDates.offset(today, 21), yearWindow.startDateIso, yearWindow.endDateIso)
+    val breakEndIso = DemoSeedDates.clampIso(DemoSeedDates.offset(today, 32), breakStartIso, yearWindow.endDateIso)
 
     val events = listOf(
       LocalCalendarEventEntity(
@@ -50,12 +61,12 @@ class P24CalendarTasksDemoSeeder(
         academicYearId = yearId,
         gradeLevelId = null,
         sectionId = null,
-        title = "عطلة رأس السنة الميلادية",
-        description = "عطلة رسمية معتمدة لجميع المراحل والهيئة التدريسية.",
+        title = "عطلة مدرسية تجريبية",
+        description = "عطلة تجريبية محلية للعرض الترويجي ضمن العام الدراسي الحالي (ليست تاريخ عطلة رسمية).",
         eventType = CalendarEventType.HOLIDAY.name,
         location = "عموم المدرسة",
-        startDateIso = "2027-01-01",
-        endDateIso = "2027-01-01",
+        startDateIso = holidayDateIso,
+        endDateIso = holidayDateIso,
         startTimeHm = null,
         endTimeHm = null,
         isAllDay = true,
@@ -80,13 +91,13 @@ class P24CalendarTasksDemoSeeder(
         description = "متابعة الحضور الأسبوعي وسير الخطة الدراسية وتوزيع المهام.",
         eventType = CalendarEventType.MEETING.name,
         location = "قاعة الإدارة",
-        startDateIso = "2026-12-20",
-        endDateIso = "2026-12-20",
+        startDateIso = assemblyStartIso,
+        endDateIso = assemblyStartIso,
         startTimeHm = "09:00",
         endTimeHm = "10:00",
         isAllDay = false,
         recurrenceRule = RecurrenceRule.WEEKLY.name,
-        recurrenceEndDateIso = "2027-05-30",
+        recurrenceEndDateIso = assemblyRecurrenceEndIso,
         status = CalendarEventStatus.ACTIVE.name,
         reminderMinutesBefore = 30,
         reminderDismissed = false,
@@ -106,8 +117,8 @@ class P24CalendarTasksDemoSeeder(
         description = "استعراض نتائج الشهر الأول ومتابعة مواظبة الطلبة.",
         eventType = CalendarEventType.SCHOOL_EVENT.name,
         location = "القاعة متعددة الأغراض",
-        startDateIso = "2026-12-23",
-        endDateIso = "2026-12-23",
+        startDateIso = parentsDayIso,
+        endDateIso = parentsDayIso,
         startTimeHm = "11:00",
         endTimeHm = "13:00",
         isAllDay = false,
@@ -129,11 +140,11 @@ class P24CalendarTasksDemoSeeder(
         gradeLevelId = "grade_demo_p6",
         sectionId = null,
         title = "معرض الأنشطة العلمية والبيئية",
-        description = "عرض مشاريع طلاب السادس الابتدائي وإبداعاتهم العملية.",
+        description = "عرض مشاريع طلاب السادس الابتدائي وإبداعاتهم العملية (بتنسيق مشترك مع لجنة الأنشطة المدرسية).",
         eventType = CalendarEventType.ACTIVITY.name,
         location = "ساحة المدرسة",
-        startDateIso = "2026-12-27",
-        endDateIso = "2026-12-28",
+        startDateIso = scienceFairStartIso,
+        endDateIso = scienceFairEndIso,
         startTimeHm = "08:30",
         endTimeHm = "12:30",
         isAllDay = false,
@@ -154,12 +165,12 @@ class P24CalendarTasksDemoSeeder(
         academicYearId = yearId,
         gradeLevelId = null,
         sectionId = null,
-        title = "عطلة نصف السنة الدراسية",
-        description = "فترة الاستراحة المقررة بعد امتحانات نصف السنة.",
+        title = "استراحة فصلية تجريبية",
+        description = "فترة استراحة تجريبية محلية للعرض الترويجي بين الفترتين الدراسيتين (ليست موعد عطلة رسمية).",
         eventType = CalendarEventType.ACADEMIC_LEAVE.name,
         location = "عموم المدرسة",
-        startDateIso = "2027-01-24",
-        endDateIso = "2027-02-04",
+        startDateIso = breakStartIso,
+        endDateIso = breakEndIso,
         startTimeHm = null,
         endTimeHm = null,
         isAllDay = true,
@@ -184,8 +195,8 @@ class P24CalendarTasksDemoSeeder(
         description = "حدث مؤرشف من بداية الفصل الأول.",
         eventType = CalendarEventType.SCHOOL_EVENT.name,
         location = "الساحة الرئيسية",
-        startDateIso = "2026-09-20",
-        endDateIso = "2026-09-20",
+        startDateIso = yearWindow.startDateIso,
+        endDateIso = yearWindow.startDateIso,
         startTimeHm = "08:00",
         endTimeHm = "09:30",
         isAllDay = false,
@@ -211,8 +222,8 @@ class P24CalendarTasksDemoSeeder(
         description = "مراجعة أعذار الطلبة الغائبين وتحديث الملاحظات الإدارية.",
         assigneeProfileId = adminStaff.id,
         assigneeRole = adminStaff.roleName,
-        createdDateIso = "2026-12-05",
-        dueDateIso = "2026-12-10",
+        createdDateIso = DemoSeedDates.offset(today, -12),
+        dueDateIso = DemoSeedDates.offset(today, -3),
         dueTimeHm = "13:00",
         priority = TaskPriority.URGENT.name,
         status = TaskStatus.IN_PROGRESS.name,
@@ -234,8 +245,8 @@ class P24CalendarTasksDemoSeeder(
         description = "التأكد من عدم تعارض القاعات والمواد قبل الإعلان الرسمي.",
         assigneeProfileId = vicePrincipal.id,
         assigneeRole = vicePrincipal.roleName,
-        createdDateIso = "2026-12-18",
-        dueDateIso = "2026-12-22",
+        createdDateIso = DemoSeedDates.offset(today, -3),
+        dueDateIso = DemoSeedDates.offset(today, 2),
         dueTimeHm = "12:00",
         priority = TaskPriority.HIGH.name,
         status = TaskStatus.NEW.name,
@@ -253,12 +264,12 @@ class P24CalendarTasksDemoSeeder(
         id = "task_demo_teacher_quiz",
         schoolId = schoolId,
         academicYearId = yearId,
-        title = "إعداد أسئلة اختبار العلوم اليومي",
+        title = "إعداد أسئلة اختبار الرياضيات اليومي",
         description = "تجهيز نسختين للاختبار اليومي للصف الأول المتوسط.",
         assigneeProfileId = teacher.id,
         assigneeRole = teacher.roleName,
-        createdDateIso = "2026-12-19",
-        dueDateIso = "2026-12-24",
+        createdDateIso = DemoSeedDates.offset(today, -2),
+        dueDateIso = DemoSeedDates.offset(today, 4),
         dueTimeHm = "08:00",
         priority = TaskPriority.MEDIUM.name,
         status = TaskStatus.IN_PROGRESS.name,
@@ -280,8 +291,8 @@ class P24CalendarTasksDemoSeeder(
         description = "مهمة تنسيقية عامة دون تضمين أرقام مالية في التقويم.",
         assigneeProfileId = accountant.id,
         assigneeRole = accountant.roleName,
-        createdDateIso = "2026-12-18",
-        dueDateIso = "2026-12-26",
+        createdDateIso = DemoSeedDates.offset(today, -3),
+        dueDateIso = DemoSeedDates.offset(today, 6),
         dueTimeHm = "11:00",
         priority = TaskPriority.HIGH.name,
         status = TaskStatus.NEW.name,
@@ -303,8 +314,8 @@ class P24CalendarTasksDemoSeeder(
         description = "التأكد من سلامة ملفات قاعدة البيانات وتصدير المخطط.",
         assigneeProfileId = techAdmin.id,
         assigneeRole = techAdmin.roleName,
-        createdDateIso = "2026-12-15",
-        dueDateIso = "2026-12-19",
+        createdDateIso = DemoSeedDates.offset(today, -6),
+        dueDateIso = DemoSeedDates.offset(today, -2),
         dueTimeHm = "14:00",
         priority = TaskPriority.MEDIUM.name,
         status = TaskStatus.COMPLETED.name,
@@ -326,8 +337,8 @@ class P24CalendarTasksDemoSeeder(
         description = "أُلغيت المهمة لحين تحسّن الأحوال الجوية في الفصل الثاني.",
         assigneeProfileId = adminStaff.id,
         assigneeRole = adminStaff.roleName,
-        createdDateIso = "2026-12-01",
-        dueDateIso = "2026-12-18",
+        createdDateIso = DemoSeedDates.offset(today, -18),
+        dueDateIso = DemoSeedDates.offset(today, -4),
         dueTimeHm = null,
         priority = TaskPriority.LOW.name,
         status = TaskStatus.CANCELLED.name,
@@ -346,7 +357,7 @@ class P24CalendarTasksDemoSeeder(
     val seedMeta = LocalSeedMetadataEntity(
       seedKey = SEED_KEY_P24_V1,
       schoolId = schoolId,
-      seedRevision = 1,
+      seedRevision = SEED_REVISION,
       seededAtEpochMs = now,
     )
     val audit = LocalAuditLogEntity(
@@ -371,5 +382,6 @@ class P24CalendarTasksDemoSeeder(
 
   companion object {
     const val SEED_KEY_P24_V1 = "iraqi_demo_p24_calendar_tasks_seed_v1"
+    const val SEED_REVISION = 2
   }
 }

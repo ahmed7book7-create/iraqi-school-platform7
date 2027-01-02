@@ -203,15 +203,15 @@ class P27FinalIntegrationTest {
   )
 
   @Test
-  fun `full chain migration v1 to v8 preserves P2_1 rows and matches exported schema 8 json exactly`() {
+  fun `full chain migration v1 to v9 preserves P2_1 rows and matches exported schema 9 json exactly`() {
     val schema1File = resolveSchemaFile(1)
-    val schema8File = resolveSchemaFile(8)
+    val schema9File = resolveSchemaFile(9)
     assertTrue("1.json must exist", schema1File.exists())
-    assertTrue("8.json must exist", schema8File.exists())
+    assertTrue("9.json must exist", schema9File.exists())
 
     val db1Obj = JSONObject(schema1File.readText()).getJSONObject("database")
     val v1Entities = db1Obj.getJSONArray("entities")
-    val sqliteFile = tempFolder.newFile("p27_chain_v1_to_v8.db")
+    val sqliteFile = tempFolder.newFile("p27_chain_v1_to_v9.db")
     val rawDb = SQLiteDatabase.openOrCreateDatabase(sqliteFile, null)
     rawDb.execSQL("PRAGMA foreign_keys = ON")
     for (i in 0 until v1Entities.length()) {
@@ -237,7 +237,7 @@ class P27FinalIntegrationTest {
     rawDb.version = 1
     rawDb.close()
 
-    // Upgrade via production chain MIGRATION_1_2 -> ... -> MIGRATION_7_8
+    // Upgrade via production chain MIGRATION_1_2 -> ... -> MIGRATION_8_9
     val upgradedDb = openDiskDb(sqliteFile.absolutePath)
     runBlocking {
       assertEquals("مدرسة السلسلة", upgradedDb.localSchoolDao().getSchoolById("s_chain")?.name)
@@ -246,10 +246,10 @@ class P27FinalIntegrationTest {
       assertEquals(1, upgradedDb.localSchoolDao().countAuditLogs("s_chain"))
     }
 
-    // Compare EVERY table, column (name, type, notNull, pk), and FK/index against exported 8.json
+    // Compare EVERY table, column (name, type, notNull, pk), and FK/index against exported 9.json
     val sqlDb = upgradedDb.openHelper.readableDatabase
-    val db8Obj = JSONObject(schema8File.readText()).getJSONObject("database")
-    val v8Entities = db8Obj.getJSONArray("entities")
+    val db9Obj = JSONObject(schema9File.readText()).getJSONObject("database")
+    val v8Entities = db9Obj.getJSONArray("entities")
     assertEquals(28, v8Entities.length())
 
     val actualTables = mutableSetOf<String>()

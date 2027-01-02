@@ -5,8 +5,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,11 +12,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -29,13 +29,10 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.RestoreFromTrash
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,19 +53,20 @@ import com.iraqischool.platform.local.model.TeacherAssignmentModel
 import com.iraqischool.platform.local.model.TeacherEmploymentStatus
 import com.iraqischool.platform.local.model.TeacherModel
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
-import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.ConfirmDeleteDialog
 import com.iraqischool.platform.local.ui.DeleteWarningTone
-import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
 import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
 import com.iraqischool.platform.ui.components.GamifiedEmptyState
 import com.iraqischool.platform.ui.components.PlatformTopBar
 import com.iraqischool.platform.ui.components.RoleBadgePill
+import com.iraqischool.platform.ui.components.StandardFilterChip
 import com.iraqischool.platform.ui.components.StandardLoadingState
+import com.iraqischool.platform.ui.components.StandardSearchField
+import com.iraqischool.platform.ui.theme.AppComponentSizes
+import com.iraqischool.platform.ui.theme.AppSpacing
 import com.iraqischool.platform.ui.theme.IraqiThemeTokens
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TeacherManagementScreen(
   state: TeacherManagementUiState,
@@ -221,6 +219,8 @@ fun TeacherManagementScreen(
       if (canCreate && state.deniedMessageAr == null) {
         FloatingActionButton(
           onClick = { dialogErrorAr = null; showCreate = true },
+          containerColor = domain.text,
+          contentColor = domain.onFilled,
           modifier = Modifier.testTag("add_teacher_fab"),
         ) {
           Icon(Icons.Outlined.Add, contentDescription = "إضافة معلم")
@@ -234,7 +234,6 @@ fun TeacherManagementScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        item { PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR) }
         item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
 
         if (state.isLoading) {
@@ -256,34 +255,60 @@ fun TeacherManagementScreen(
           }
         } else {
           item {
-            OutlinedTextField(
-              value = state.searchQuery,
-              onValueChange = viewModel::updateSearch,
-              placeholder = { Text("بحث بالاسم أو الرمز الوظيفي أو الاختصاص…") },
-              leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth().testTag("teacher_search_input"),
+            StandardSearchField(
+              query = state.searchQuery,
+              onQueryChange = viewModel::updateSearch,
+              placeholder = "بحث بالاسم أو الرمز الوظيفي أو الاختصاص…",
+              testTagPrefix = "teacher_search",
             )
           }
           item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              FilterChip(
-                selected = state.statusFilter == null,
-                onClick = { viewModel.selectStatusFilter(null) },
-                label = { Text("الكل") },
-              )
-              TeacherEmploymentStatus.entries.forEach { st ->
-                FilterChip(
-                  selected = state.statusFilter == st,
-                  onClick = { viewModel.selectStatusFilter(st) },
-                  label = { Text(st.labelAr) },
+            val hasChipFilters = state.statusFilter != null || state.showArchived
+            LazyRow(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              item(key = "status_all") {
+                StandardFilterChip(
+                  label = "الكل",
+                  selected = state.statusFilter == null,
+                  onClick = { viewModel.selectStatusFilter(null) },
+                  modifier = Modifier.testTag("teacher_status_chip_all"),
                 )
               }
-              FilterChip(
-                selected = state.showArchived,
-                onClick = viewModel::toggleShowArchived,
-                label = { Text("إظهار المؤرشف") },
-              )
+              items(TeacherEmploymentStatus.entries, key = { it.name }) { st ->
+                StandardFilterChip(
+                  label = st.labelAr,
+                  selected = state.statusFilter == st,
+                  onClick = { viewModel.selectStatusFilter(st) },
+                  modifier = Modifier.testTag("teacher_status_chip_${st.name}"),
+                )
+              }
+              item(key = "archived") {
+                StandardFilterChip(
+                  label = "إظهار المؤرشف",
+                  selected = state.showArchived,
+                  leadingIcon = Icons.Outlined.Archive,
+                  onClick = viewModel::toggleShowArchived,
+                  modifier = Modifier.testTag("teacher_archived_chip"),
+                )
+              }
+              if (hasChipFilters) {
+                item(key = "reset_filters") {
+                  TextButton(
+                    onClick = {
+                      viewModel.selectStatusFilter(null)
+                      if (state.showArchived) viewModel.toggleShowArchived()
+                    },
+                    modifier = Modifier
+                      .heightIn(min = AppComponentSizes.minTouchTarget)
+                      .testTag("teacher_reset_filters_button"),
+                  ) {
+                    Text("مسح الفلاتر")
+                  }
+                }
+              }
             }
           }
           val list = state.filteredTeachers

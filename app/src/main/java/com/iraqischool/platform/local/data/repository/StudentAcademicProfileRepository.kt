@@ -512,23 +512,22 @@ class StudentAcademicProfileRepository(
   private fun isStrictlyApprovedAndLocked(
     exam: LocalExamEntity,
     grade: LocalStudentGradeEntity,
-  ): Boolean =
-    !exam.isArchived &&
-      exam.workflowStatus == GradeWorkflowStatus.APPROVED_LOCKED.name &&
-      grade.isLocked &&
-      exam.maxScore > 0.0 &&
-      grade.score.isFinite()
+  ): Boolean = GradeCalculator.isStrictlyApprovedGrade(
+    isExamArchived = exam.isArchived,
+    examWorkflowStatus = GradeWorkflowStatus.fromWire(exam.workflowStatus),
+    isGradeLocked = grade.isLocked,
+    maxScore = exam.maxScore,
+    score = grade.score,
+  )
 
   private fun buildCrossSubjectSummary(
     subjectId: String,
     subjectNameAr: String,
     approvedPairs: List<Pair<LocalExamEntity, LocalStudentGradeEntity>>,
   ): CrossSubjectApprovedSummary? {
-    if (approvedPairs.isEmpty()) return null
-    val percents = approvedPairs.map { (exam, grade) ->
-      GradeCalculator.percentage(grade.score, exam.maxScore)
-    }
-    val unweightedMean = ((percents.average() * 10.0).roundToInt()) / 10.0
+    val unweightedMean = GradeCalculator.computeUnweightedApprovedPercent(
+      approvedPairs.map { (exam, grade) -> grade.score to exam.maxScore },
+    ) ?: return null
     val passCount = approvedPairs.count { (exam, grade) -> grade.score >= exam.passingScore }
     val failCount = approvedPairs.size - passCount
     return CrossSubjectApprovedSummary(
@@ -805,6 +804,7 @@ class StudentAcademicProfileRepository(
       subjectNameAr = subjectNameAr,
       title = title,
       examType = ExamType.fromWire(examType),
+      academicTerm = AcademicTerm.fromWire(academicTerm),
       examDateIso = examDateIso,
       maxScore = maxScore,
       passingScore = passingScore,

@@ -3,6 +3,8 @@ package com.iraqischool.platform
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -742,7 +744,9 @@ class Phase3AcademicProfileTest {
     }
 
     composeRule.onNodeWithText("ولي الأمر:", substring = true).assertDoesNotExist()
-    composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("open_student_profile_STD-DEMO-105"))
+    composeRule.onNode(
+      hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange),
+    ).performScrollToNode(hasTestTag("open_student_profile_STD-DEMO-105"))
     composeRule.onNodeWithTag("open_student_profile_STD-DEMO-105").assertIsDisplayed().performClick()
     assertEquals("std_demo_05", openedStudentId)
     }

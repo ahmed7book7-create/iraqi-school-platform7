@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.iraqischool.platform.local.model.AttendanceRecordModel
 import com.iraqischool.platform.local.model.AttendanceStatus
+import com.iraqischool.platform.local.model.CalendarDateUtils
 import com.iraqischool.platform.local.ui.UnifiedArabicDateField
 import com.iraqischool.platform.local.model.SectionModel
 import com.iraqischool.platform.local.model.StudentModel
@@ -48,7 +49,8 @@ fun RecordAttendanceDialog(
   externalErrorAr: String? = null,
   initialSectionId: String? = null,
   initialStudentId: String? = null,
-  initialDateIso: String = "2026-12-21",
+  initialDateIso: String = CalendarDateUtils.todayIsoFromEpochMs(System.currentTimeMillis()),
+  todayIso: String = CalendarDateUtils.todayIsoFromEpochMs(System.currentTimeMillis()),
 ) {
   var selectedSectionId by remember(sections, initialSectionId) {
     mutableStateOf(
@@ -126,6 +128,7 @@ fun RecordAttendanceDialog(
           onValueChange = { dateIso = it },
           enabled = !isSaving,
           label = "التاريخ",
+          todayIso = todayIso,
           fieldTestTag = "attendance_date_input",
         )
         FlowRow(

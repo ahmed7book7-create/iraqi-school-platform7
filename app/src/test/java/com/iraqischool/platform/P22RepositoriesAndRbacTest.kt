@@ -122,12 +122,12 @@ class P22RepositoriesAndRbacTest {
     }.awaitAll()
     assertTrue(concurrent.none { it })
 
-    assertEquals(4, db.schoolStructureDao().observeGradeLevels(seed.schoolId).first().size)
-    assertEquals(6, db.schoolStructureDao().observeSections(seed.schoolId).first().size)
+    assertEquals(8, db.schoolStructureDao().observeGradeLevels(seed.schoolId).first().size)
+    assertEquals(10, db.schoolStructureDao().observeSections(seed.schoolId).first().size)
     assertEquals(5, db.schoolStructureDao().observeSubjects(seed.schoolId).first().size)
-    assertEquals(4, db.teacherDao().observeTeachers(seed.schoolId).first().size)
-    assertEquals(6, db.teacherDao().observeAssignments(seed.schoolId).first().size)
-    assertEquals(8, db.studentDao().observeStudents(seed.schoolId).first().size)
+    assertEquals(6, db.teacherDao().observeTeachers(seed.schoolId).first().size)
+    assertEquals(13, db.teacherDao().observeAssignments(seed.schoolId).first().size)
+    assertEquals(17, db.studentDao().observeStudents(seed.schoolId).first().size)
   }
 
   @Test
@@ -170,7 +170,17 @@ class P22RepositoriesAndRbacTest {
       assertTrue(s.schoolRepo.setAcademicYearArchived(s.schoolId, SchoolRole.PRINCIPAL, principalId(), IraqiDemoSchoolSeeder.DEMO_YEAR_ID, true) is LocalRepositoryResult.ValidationError)
       assertTrue(s.schoolRepo.deleteAcademicYear(s.schoolId, SchoolRole.PRINCIPAL, principalId(), IraqiDemoSchoolSeeder.DEMO_YEAR_ID) is LocalRepositoryResult.ValidationError)
 
-      val newYearId = (s.foundationRepo.addAcademicYear(s.schoolId, SchoolRole.PRINCIPAL, principalId(), "2026-2027", "2026-09-20", "2027-06-15") as LocalRepositoryResult.Success).data.id
+      val seededYear = s.db.localSchoolDao().observeAcademicYears(s.schoolId).first().first { it.id == IraqiDemoSchoolSeeder.DEMO_YEAR_ID }
+      val nextStartYear = seededYear.startDateIso.take(4).toInt() + 1
+      val nextYearLabel = "$nextStartYear-${nextStartYear + 1}"
+      val newYearId = (s.foundationRepo.addAcademicYear(
+        s.schoolId,
+        SchoolRole.PRINCIPAL,
+        principalId(),
+        nextYearLabel,
+        "$nextStartYear-09-20",
+        "${nextStartYear + 1}-06-15",
+      ) as LocalRepositoryResult.Success).data.id
       assertTrue(s.schoolRepo.setCurrentAcademicYear(s.schoolId, SchoolRole.PRINCIPAL, principalId(), newYearId) is LocalRepositoryResult.Success)
       assertTrue(s.schoolRepo.setAcademicYearArchived(s.schoolId, SchoolRole.PRINCIPAL, principalId(), newYearId, true) is LocalRepositoryResult.ValidationError)
       // Restore original year as current, then archive and delete unlinked new year
@@ -405,7 +415,7 @@ class P22RepositoriesAndRbacTest {
 
     assertTrue(teacherRepo2.getTeacherById(s1.schoolId, SchoolRole.PRINCIPAL, principalId(), createdTeacherId) is LocalRepositoryResult.Success)
     assertTrue(studentRepo2.getStudentById(s1.schoolId, SchoolRole.PRINCIPAL, principalId(), createdStudentId) is LocalRepositoryResult.Success)
-    assertEquals(5, db2.teacherDao().observeTeachers(s1.schoolId).first().size)
-    assertEquals(9, db2.studentDao().observeStudents(s1.schoolId).first().size)
+    assertEquals(7, db2.teacherDao().observeTeachers(s1.schoolId).first().size)
+    assertEquals(18, db2.studentDao().observeStudents(s1.schoolId).first().size)
   }
 }

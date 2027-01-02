@@ -58,11 +58,8 @@ import com.iraqischool.platform.local.model.ClassroomAssessmentNoteModel
 import com.iraqischool.platform.local.model.LessonPlanModel
 import com.iraqischool.platform.local.model.LessonPlanStatus
 import com.iraqischool.platform.local.model.QuestionDifficulty
-import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.ConfirmDeleteDialog
 import com.iraqischool.platform.local.ui.DeleteWarningTone
-import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
-import com.iraqischool.platform.ui.arabicLabel
 import com.iraqischool.platform.ui.components.AppIcons
 import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
@@ -258,7 +255,7 @@ fun EducationalToolsScreen(
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.navigationBars,
-    topBar = { PlatformTopBar(title = "الأدوات التعليمية • ${state.activeRole.arabicLabel()}", onBackClick = onBackClick) },
+    topBar = { PlatformTopBar(title = "الأدوات التعليمية", onBackClick = onBackClick) },
     floatingActionButton = {
       if (state.deniedMessageAr == null && !state.isLoading && state.canCreate) {
         FloatingActionButton(
@@ -270,6 +267,8 @@ fun EducationalToolsScreen(
               EducationalToolTab.CLASSROOM_NOTES -> showCreateNote = true
             }
           },
+          containerColor = domain.text,
+          contentColor = domain.onFilled,
           modifier = Modifier.testTag("edu_fab_add"),
         ) {
           Icon(Icons.Outlined.Add, contentDescription = "إضافة")
@@ -288,7 +287,6 @@ fun EducationalToolsScreen(
             modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR)
             SecurityNoticeCard(icon = Icons.Outlined.Lock, text = state.deniedMessageAr)
             OutlinedButton(
               onClick = onBackClick,
@@ -314,7 +312,6 @@ fun EducationalToolsScreen(
               contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              item { PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR) }
               item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
               item {
                 OutlinedTextField(

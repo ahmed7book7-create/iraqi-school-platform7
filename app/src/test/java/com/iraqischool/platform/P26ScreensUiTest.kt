@@ -191,7 +191,7 @@ class P26ScreensUiTest {
         financeDao = localDb.financeDao(),
         toolsDao = localDb.educationalToolsDao(),
         officeDao = localDb.digitalOfficeDao(),
-        todayIsoProvider = { "2026-12-21" },
+        todayIsoProvider = { com.iraqischool.platform.local.data.seed.DemoSeedDates.todayIso(System.currentTimeMillis()) },
       ),
       sessionManager = session,
     )

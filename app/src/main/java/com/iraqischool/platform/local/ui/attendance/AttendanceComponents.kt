@@ -13,14 +13,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.EventBusy
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
@@ -322,12 +330,128 @@ private fun StatusCountChip(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+internal fun BulkAttendanceControlCard(
+  unrecordedCount: Int,
+  draftStatuses: Map<String, AttendanceStatus>,
+  isSaving: Boolean,
+  onMarkAllPresent: () -> Unit,
+  onSaveBatch: () -> Unit,
+  onClearDraft: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val domain = IraqiThemeTokens.domainColors.dailyFollowup
+  val hasDraft = draftStatuses.isNotEmpty()
+  val presentCount = draftStatuses.values.count { it == AttendanceStatus.PRESENT }
+  val absentCount = draftStatuses.values.count { it == AttendanceStatus.ABSENT }
+  val lateCount = draftStatuses.values.count { it == AttendanceStatus.LATE }
+  val excusedCount = draftStatuses.values.count { it == AttendanceStatus.EXCUSED }
+
+  Surface(
+    color = if (hasDraft) domain.softContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.surfaceContainerLow,
+    shape = RoundedCornerShape(AppRadii.medium),
+    border = BorderStroke(
+      AppBorderWidth.hairline,
+      if (hasDraft) domain.accent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant,
+    ),
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag("bulk_attendance_card"),
+  ) {
+    Column(
+      modifier = Modifier.padding(AppSpacing.md),
+      verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = "الرصد الجماعي للجلسة",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text = if (hasDraft) {
+              "محدد: ${draftStatuses.size} (حاضر: $presentCount • غائب: $absentCount • متأخر: $lateCount • إجازة: $excusedCount)"
+            } else {
+              "حدّد جميع الطلاب غير المسجلين ($unrecordedCount) حاضرين ثم عدّل الاستثناءات قبل الحفظ."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        if (hasDraft) {
+          TextButton(
+            onClick = onClearDraft,
+            enabled = !isSaving,
+            modifier = Modifier
+              .heightIn(min = AppComponentSizes.minTouchTarget)
+              .testTag("bulk_attendance_clear_button"),
+          ) {
+            Text("إلغاء")
+          }
+        }
+      }
+
+      FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+      ) {
+        OutlinedButton(
+          onClick = onMarkAllPresent,
+          enabled = !isSaving && unrecordedCount > 0,
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = domain.text),
+          modifier = Modifier
+            .heightIn(min = AppComponentSizes.minTouchTarget)
+            .testTag("bulk_attendance_mark_all_present"),
+        ) {
+          Icon(
+            imageVector = Icons.Outlined.DoneAll,
+            contentDescription = null,
+            modifier = Modifier.size(AppComponentSizes.iconSm),
+          )
+          Text("  تحديد الكل حاضر")
+        }
+        if (hasDraft) {
+          Button(
+            onClick = onSaveBatch,
+            enabled = !isSaving,
+            colors = ButtonDefaults.buttonColors(
+              containerColor = domain.text,
+              contentColor = domain.onFilled,
+            ),
+            modifier = Modifier
+              .heightIn(min = AppComponentSizes.minTouchTarget)
+              .testTag("bulk_attendance_save_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Save,
+              contentDescription = null,
+              modifier = Modifier.size(AppComponentSizes.iconSm),
+            )
+            Text("  حفظ الجلسة (${draftStatuses.size})")
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 internal fun UnrecordedStudentQuickRow(
   student: StudentModel,
   isSaving: Boolean,
   onQuickRecord: (AttendanceStatus) -> Unit,
+  selectedDraftStatus: AttendanceStatus? = null,
+  onOpenProfile: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
+  val domain = IraqiThemeTokens.domainColors.dailyFollowup
   Surface(
     color = MaterialTheme.colorScheme.surfaceContainerLowest,
     shape = RoundedCornerShape(AppRadii.medium),
@@ -343,7 +467,7 @@ internal fun UnrecordedStudentQuickRow(
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
       ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Text(
@@ -359,16 +483,38 @@ internal fun UnrecordedStudentQuickRow(
           )
         }
         Surface(
-          color = MaterialTheme.colorScheme.surfaceVariant,
+          color = if (selectedDraftStatus != null) {
+            attendanceStatusVisual(selectedDraftStatus).container
+          } else {
+            MaterialTheme.colorScheme.surfaceVariant
+          },
           shape = RoundedCornerShape(AppRadii.pill),
         ) {
           Text(
-            text = "غير مسجل",
+            text = if (selectedDraftStatus != null) "محدد: ${selectedDraftStatus.labelAr}" else "غير مسجل",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (selectedDraftStatus != null) {
+              attendanceStatusVisual(selectedDraftStatus).onContainer
+            } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            },
             modifier = Modifier.padding(horizontal = AppSpacing.sm, vertical = AppSpacing.xs),
           )
+        }
+        if (onOpenProfile != null) {
+          IconButton(
+            onClick = onOpenProfile,
+            enabled = !isSaving,
+            modifier = Modifier.testTag("unrecorded_open_profile_${student.studentCode}"),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Badge,
+              contentDescription = "عرض الملف الأكاديمي للطالب ${student.fullName}",
+              tint = domain.text,
+              modifier = Modifier.size(AppComponentSizes.iconMd),
+            )
+          }
         }
       }
 
@@ -379,12 +525,17 @@ internal fun UnrecordedStudentQuickRow(
       ) {
         AttendanceStatus.entries.forEach { status ->
           val visual = attendanceStatusVisual(status)
+          val isDraftSelected = selectedDraftStatus == status
+          val hasRowDraft = selectedDraftStatus != null
           Surface(
             onClick = { onQuickRecord(status) },
             enabled = !isSaving,
-            color = visual.container,
+            color = if (!hasRowDraft || isDraftSelected) visual.container else MaterialTheme.colorScheme.surfaceContainerLow,
             shape = RoundedCornerShape(AppRadii.button),
-            border = BorderStroke(AppBorderWidth.hairline, visual.accent.copy(alpha = 0.45f)),
+            border = BorderStroke(
+              if (isDraftSelected) AppBorderWidth.selected else AppBorderWidth.hairline,
+              if (isDraftSelected) visual.accent else visual.accent.copy(alpha = if (hasRowDraft) 0.25f else 0.45f),
+            ),
             modifier = Modifier
               .heightIn(min = AppComponentSizes.minTouchTarget)
               .testTag("quick_record_${student.studentCode}_${status.name}"),
@@ -406,7 +557,7 @@ internal fun UnrecordedStudentQuickRow(
                 Text(
                   text = visual.labelAr,
                   style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.SemiBold,
+                  fontWeight = if (isDraftSelected) FontWeight.Bold else FontWeight.SemiBold,
                   color = visual.onContainer,
                   maxLines = 1,
                 )

@@ -138,7 +138,6 @@ class P23ScreensUiTest {
     }
 
     waitUntil { !vm.uiState.value.isLoading && vm.uiState.value.records.isNotEmpty() }
-    composeRule.onNodeWithTag("persistent_demo_disclaimer_banner").assertIsDisplayed()
     composeRule.onNodeWithTag("attendance_stats_card").assertIsDisplayed()
     composeRule.onNodeWithTag("add_attendance_fab").assertIsDisplayed()
 
@@ -167,7 +166,6 @@ class P23ScreensUiTest {
     }
 
     waitUntil { !vm.uiState.value.isLoading && vm.uiState.value.exams.isNotEmpty() }
-    composeRule.onNodeWithTag("persistent_demo_disclaimer_banner").assertIsDisplayed()
 
     // Open review exam -> approve button visible for PRINCIPAL
     composeRule.onNodeWithTag("exam_card_exam_demo_arab_review").performClick()

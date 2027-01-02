@@ -23,6 +23,7 @@ import com.iraqischool.platform.local.model.StudentGradeModel
 import com.iraqischool.platform.local.model.StudentGradeSummary
 import com.iraqischool.platform.local.model.academicprofile.AcademicChangeEventType
 import com.iraqischool.platform.local.model.academicprofile.AcademicChangeVisibilityScope
+import com.iraqischool.platform.local.model.academicprofile.AcademicTerm
 import com.iraqischool.platform.local.security.TeacherScope
 import com.iraqischool.platform.local.security.TeacherScopeResolver
 import kotlinx.coroutines.flow.Flow
@@ -55,6 +56,7 @@ class GradesExamsRepository(
     schoolId: String,
     actorRole: SchoolRole,
     actorProfileId: String? = null,
+    academicYearId: String? = null,
   ): Flow<LocalRepositoryResult<List<ExamModel>>> {
     val decision = authGuard.check(actorRole, SchoolModule.GRADES_EXAMS, ModuleAction.VIEW)
     if (decision is LocalAccessDecision.Denied) {
@@ -83,8 +85,11 @@ class GradesExamsRepository(
           TeacherScopeResolver.toDenied(SchoolModule.GRADES_EXAMS, ModuleAction.VIEW, scope),
         )
       }
+      val requestedYearFilter = academicYearId?.trim()?.takeIf { it.isNotEmpty() }
       val visibleExams = if (scope is TeacherScope.Scoped) {
         exams.filter { scope.allowsPair(it.sectionId, it.subjectId, it.academicYearId) }
+      } else if (requestedYearFilter != null) {
+        exams.filter { it.academicYearId == requestedYearFilter }
       } else {
         exams
       }
@@ -113,6 +118,7 @@ class GradesExamsRepository(
             subjectNameAr = subjectMap[e.subjectId]?.nameAr ?: "غير محدد",
             title = e.title,
             examType = ExamType.fromWire(e.examType),
+            academicTerm = AcademicTerm.fromWire(e.academicTerm),
             examDateIso = e.examDateIso,
             maxScore = e.maxScore,
             passingScore = e.passingScore,
@@ -199,6 +205,7 @@ class GradesExamsRepository(
     schoolId: String,
     actorRole: SchoolRole,
     actorProfileId: String? = null,
+    academicYearId: String? = null,
   ): Flow<LocalRepositoryResult<List<StudentGradeSummary>>> {
     val decision = authGuard.check(actorRole, SchoolModule.GRADES_EXAMS, ModuleAction.VIEW)
     if (decision is LocalAccessDecision.Denied) {
@@ -209,19 +216,28 @@ class GradesExamsRepository(
 
     return combine(
       scopeFlow,
+      schoolDao.observeAcademicYears(schoolId),
       gradesDao.observeExams(schoolId),
       gradesDao.observeAllGrades(schoolId),
       studentDao.observeStudents(schoolId),
-    ) { scope, exams, grades, students ->
+    ) { scope, years, exams, grades, students ->
       if (scope is TeacherScope.EmptyBlockedScope) {
         return@combine LocalRepositoryResult.Denied(
           TeacherScopeResolver.toDenied(SchoolModule.GRADES_EXAMS, ModuleAction.VIEW, scope),
         )
       }
-      val visibleExams = if (scope is TeacherScope.Scoped) {
-        exams.filter { scope.allowsPair(it.sectionId, it.subjectId, it.academicYearId) }
+      val resolvedYearId = if (scope is TeacherScope.Scoped) {
+        scope.academicYearId
       } else {
-        exams
+        academicYearId?.trim()?.takeIf { it.isNotEmpty() }
+          ?: years.firstOrNull { it.isCurrent && !it.isArchived }?.id
+          ?: years.filter { !it.isArchived }.maxByOrNull { it.startDateIso }?.id
+          ?: years.maxByOrNull { it.startDateIso }?.id
+      }
+      val visibleExams = if (scope is TeacherScope.Scoped) {
+        exams.filter { !it.isArchived && scope.allowsPair(it.sectionId, it.subjectId, it.academicYearId) }
+      } else {
+        exams.filter { !it.isArchived && (resolvedYearId == null || it.academicYearId == resolvedYearId) }
       }
       val visibleStudents = if (scope is TeacherScope.Scoped) {
         students.filter { scope.allowsSection(it.sectionId, it.academicYearId) }
@@ -231,8 +247,28 @@ class GradesExamsRepository(
       val examMap = visibleExams.associateBy { it.id }
       val gradesByStudent = grades.groupBy { it.studentId }
       val summaries = visibleStudents.mapNotNull { st ->
-        val sGrades = gradesByStudent[st.id].orEmpty().mapNotNull { g ->
+        val relevantEntries = gradesByStudent[st.id].orEmpty().mapNotNull { g ->
           val exam = examMap[g.examId] ?: return@mapNotNull null
+          exam to g
+        }
+        val approvedEntries = relevantEntries.filter { (exam, g) ->
+          GradeCalculator.isStrictlyApprovedGrade(
+            isExamArchived = exam.isArchived,
+            examWorkflowStatus = GradeWorkflowStatus.fromWire(exam.workflowStatus),
+            isGradeLocked = g.isLocked,
+            maxScore = exam.maxScore,
+            score = g.score,
+          )
+        }
+        val draftOrReviewCount = relevantEntries.count { (exam, _) ->
+          val stFlow = GradeWorkflowStatus.fromWire(exam.workflowStatus)
+          stFlow == GradeWorkflowStatus.DRAFT || stFlow == GradeWorkflowStatus.UNDER_REVIEW
+        }
+        if (approvedEntries.isEmpty() && draftOrReviewCount == 0) {
+          return@mapNotNull null
+        }
+
+        val approvedModels = approvedEntries.map { (exam, g) ->
           val pct = GradeCalculator.percentage(g.score, exam.maxScore)
           StudentGradeModel(
             id = g.id,
@@ -252,8 +288,23 @@ class GradesExamsRepository(
             recordedByRole = g.recordedByRole,
           )
         }
-        if (sGrades.isEmpty()) null
-        else GradeCalculator.computeStudentSummary(st.id, st.fullName, st.studentCode, sGrades)
+        val subjectApprovedPercents = approvedEntries
+          .groupBy { (exam, _) -> exam.subjectId }
+          .values
+          .mapNotNull { pairs ->
+            GradeCalculator.computeUnweightedApprovedPercent(
+              pairs.map { (exam, g) -> g.score to exam.maxScore },
+            )
+          }
+        GradeCalculator.computeStudentSummary(
+          studentId = st.id,
+          studentName = st.fullName,
+          studentCode = st.studentCode,
+          grades = approvedModels,
+          approvedSubjectsCount = subjectApprovedPercents.size,
+          unweightedSubjectPercents = subjectApprovedPercents,
+          draftOrReviewCount = draftOrReviewCount,
+        )
       }
       LocalRepositoryResult.Success(summaries)
     }
@@ -272,6 +323,7 @@ class GradesExamsRepository(
     passingScore: Double = maxScore * 0.5,
     expectedAcademicYearId: String? = null,
     expectedGradeLevelId: String? = null,
+    academicTerm: AcademicTerm = AcademicTerm.UNSPECIFIED,
   ): LocalRepositoryResult<String> {
     denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.CREATE)?.let { return it }
     val cleanTitle = title.trim()
@@ -329,6 +381,7 @@ class GradesExamsRepository(
           subjectId = subject.id,
           title = cleanTitle,
           examType = examType.name,
+          academicTerm = academicTerm.name,
           examDateIso = cleanDate,
           maxScore = maxScore,
           passingScore = passingScore,
@@ -339,7 +392,8 @@ class GradesExamsRepository(
           updatedAtEpochMs = now,
         )
       )
-      audit(schoolId, actorProfileId, actorRole, "CREATE_EXAM", true, "إنشاء امتحان «$cleanTitle» (${subject.nameAr}) بدرجة قصوى $maxScore.")
+      val termSuffix = if (academicTerm != AcademicTerm.UNSPECIFIED) " — ${academicTerm.labelAr}" else ""
+      audit(schoolId, actorProfileId, actorRole, "CREATE_EXAM", true, "إنشاء امتحان «$cleanTitle» (${subject.nameAr}$termSuffix) بدرجة قصوى $maxScore.")
       LocalRepositoryResult.Success(id)
     }
   }

@@ -228,4 +228,6 @@ data class AnalyticsDataQualitySnapshot(
   val demoRecordsCount: Int,
   val operationalRecordsCount: Int,
   val restrictedModuleTitlesAr: List<String>,
+  val schoolType: SchoolType = SchoolType.PRIVATE,
+  val tuitionReportsEnabled: Boolean = true,
 )

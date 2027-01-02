@@ -27,7 +27,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -41,8 +41,6 @@ import androidx.compose.ui.unit.dp
 import com.iraqischool.platform.local.model.DataQualityIssue
 import com.iraqischool.platform.local.model.DataQualitySeverity
 import com.iraqischool.platform.local.model.IqdMoneyUtils
-import com.iraqischool.platform.local.session.LocalSessionManager
-import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
 import com.iraqischool.platform.ui.arabicLabel
 import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
@@ -62,7 +60,11 @@ fun AnalyticsDataQualityScreen(
   onBackClick: () -> Unit,
   viewModel: AnalyticsDataQualityViewModel,
 ) {
-  BackHandler(onBack = onBackClick)
+  BackHandler {
+    if (state.activeTab != AnalyticsTab.HIERARCHICAL || !viewModel.navigateHierarchyUp()) {
+      onBackClick()
+    }
+  }
   val domain = IraqiThemeTokens.domainColors.oversightAnalytics
 
   Scaffold(
@@ -84,7 +86,6 @@ fun AnalyticsDataQualityScreen(
             modifier = Modifier.fillMaxSize().widthIn(max = 640.dp).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR)
             SecurityNoticeCard(
               icon = Icons.Outlined.Lock,
               text = state.deniedMessageAr,
@@ -100,7 +101,6 @@ fun AnalyticsDataQualityScreen(
             modifier = Modifier.fillMaxSize().widthIn(max = 640.dp).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR)
             FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner)
             StandardErrorState(
               title = "تعذّر تحميل بيانات التحليلات",
@@ -114,7 +114,10 @@ fun AnalyticsDataQualityScreen(
         else -> {
           val snap = state.snapshot
           Column(modifier = Modifier.fillMaxSize().widthIn(max = 680.dp)) {
-            PrimaryTabRow(selectedTabIndex = state.activeTab.ordinal) {
+            PrimaryScrollableTabRow(
+              selectedTabIndex = state.activeTab.ordinal,
+              edgePadding = 16.dp,
+            ) {
               AnalyticsTab.entries.forEach { tab ->
                 Tab(
                   selected = state.activeTab == tab,
@@ -130,7 +133,6 @@ fun AnalyticsDataQualityScreen(
               contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              item { PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR) }
               item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
 
               item {
@@ -148,7 +150,7 @@ fun AnalyticsDataQualityScreen(
                 item {
                   SecurityNoticeCard(
                     icon = Icons.Outlined.Lock,
-                    text = "بسبب صلاحيات دور «${snap.activeRole.arabicLabel()}»، تم حجب المؤشرات وفحوصات الجودة الخاصة بالأقسام التالية داخل طبقة المستودع:\n• ${snap.restrictedModuleTitlesAr.joinToString("\n• ")}",
+                    text = "وفق صلاحيات دور «${snap.activeRole.arabicLabel()}»، لا تشمل هذه الصفحة مؤشرات الأقسام التالية:\n• ${snap.restrictedModuleTitlesAr.joinToString("\n• ")}",
                   )
                 }
               }
@@ -236,7 +238,7 @@ fun AnalyticsDataQualityScreen(
                   snap.attendance?.let { m ->
                     item {
                       MetricSectionCard(
-                        title = "الحضور والغياب",
+                        title = "الغياب والحضور",
                         testTag = "analytics_card_attendance",
                         rows = listOf(
                           "إجمالي سجلات الحضور" to "${m.totalRecords}",
@@ -250,7 +252,7 @@ fun AnalyticsDataQualityScreen(
                   snap.grades?.let { m ->
                     item {
                       MetricSectionCard(
-                        title = "الدرجات والامتحانات",
+                        title = "الإحصاء الدراسي",
                         testTag = "analytics_card_grades",
                         rows = listOf(
                           "الامتحانات النشطة" to "${m.totalExams}",
@@ -277,18 +279,25 @@ fun AnalyticsDataQualityScreen(
                     }
                   }
                   snap.financial?.let { f ->
+                    val finRows = buildList {
+                      add("إجمالي الإيرادات المرحلة" to IqdMoneyUtils.formatIqd(f.totalRevenueIqd))
+                      add("إجمالي المصروفات المرحلة" to IqdMoneyUtils.formatIqd(f.totalExpensesIqd))
+                      add("صافي الرصيد" to IqdMoneyUtils.formatIqd(f.netBalanceIqd))
+                      if (snap.tuitionReportsEnabled && f.tuitionSummary != null) {
+                        add("إجمالي الأقساط الصافية" to IqdMoneyUtils.formatIqd(f.totalInvoicedNetIqd))
+                        add("المحصل من الأقساط" to IqdMoneyUtils.formatIqd(f.totalCollectedOnInvoicesIqd))
+                        add("المتبقي غير المسدد" to IqdMoneyUtils.formatIqd(f.totalOutstandingIqd))
+                      }
+                    }
                     item {
                       MetricSectionCard(
-                        title = "الإدارة المالية الحصرية للمدير",
+                        title = if (snap.tuitionReportsEnabled) {
+                          "الإدارة المالية الحصرية للمدير"
+                        } else {
+                          "الإدارة المالية العامة للمدير"
+                        },
                         testTag = "analytics_card_finance",
-                        rows = listOf(
-                          "إجمالي الإيرادات المرحلة" to IqdMoneyUtils.formatIqd(f.totalRevenueIqd),
-                          "إجمالي المصروفات المرحلة" to IqdMoneyUtils.formatIqd(f.totalExpensesIqd),
-                          "صافي الرصيد" to IqdMoneyUtils.formatIqd(f.netBalanceIqd),
-                          "إجمالي الأقساط الصافية" to IqdMoneyUtils.formatIqd(f.totalInvoicedNetIqd),
-                          "المحصل من الأقساط" to IqdMoneyUtils.formatIqd(f.totalCollectedOnInvoicesIqd),
-                          "المتبقي غير المسدد" to IqdMoneyUtils.formatIqd(f.totalOutstandingIqd),
-                        ),
+                        rows = finRows,
                       )
                     }
                   }
@@ -327,7 +336,7 @@ fun AnalyticsDataQualityScreen(
                   item {
                     DomainSectionHeader(
                       title = "نتائج فحص نقص واتساق البيانات",
-                      subtitle = "محسوبة لحظياً من الجداول المرجعية دون جداول لقطات مكررة.",
+                      subtitle = "محدّثة مباشرة من السجلات الحالية للمدرسة.",
                       domainPalette = domain,
                       icon = Icons.Outlined.VerifiedUser,
                       trailingCountLabel = "${state.filteredIssues.size} ملاحظة",
@@ -377,6 +386,22 @@ fun AnalyticsDataQualityScreen(
                       DataQualityIssueCard(issue)
                     }
                   }
+                }
+                AnalyticsTab.HIERARCHICAL -> {
+                  hierarchicalAcademicAnalyticsItems(
+                    snapshot = state.hierarchical,
+                    mode = state.hierarchyMode,
+                    selectedGradeId = state.selectedGradeId,
+                    selectedSectionId = state.selectedSectionId,
+                    selectedSubjectId = state.selectedSubjectId,
+                    onSelectAcademicYear = viewModel::selectAcademicYear,
+                    onOpenSchool = viewModel::openSchoolHierarchy,
+                    onOpenTeachers = viewModel::openTeachersHierarchy,
+                    onDrillGrade = viewModel::drillIntoGrade,
+                    onDrillSection = viewModel::drillIntoSection,
+                    onDrillSubject = viewModel::drillIntoSubject,
+                    onNavigateUp = { viewModel.navigateHierarchyUp() },
+                  )
                 }
               }
 

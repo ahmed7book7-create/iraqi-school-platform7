@@ -20,26 +20,32 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.CalendarMonth
 import com.iraqischool.platform.local.ui.UnifiedArabicDateField
-import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PersonAddAlt1
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.iraqischool.platform.local.data.repository.BulkAttendanceEntry
 import com.iraqischool.platform.local.model.AttendanceRecordModel
 import com.iraqischool.platform.local.model.AttendanceStatus
 import com.iraqischool.platform.local.model.LocalDateValidator
@@ -61,27 +68,30 @@ import com.iraqischool.platform.local.model.ModuleAction
 import com.iraqischool.platform.local.model.SchoolModule
 import com.iraqischool.platform.local.model.StudentEnrollmentStatus
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
-import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.ConfirmDeleteDialog
 import com.iraqischool.platform.local.ui.DeleteWarningTone
-import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
+import com.iraqischool.platform.ui.components.AppIcons
 import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
 import com.iraqischool.platform.ui.components.GamifiedEmptyState
 import com.iraqischool.platform.ui.components.PlatformTopBar
+import com.iraqischool.platform.ui.components.StandardBottomSheetFrame
+import com.iraqischool.platform.ui.components.StandardFilterChip
 import com.iraqischool.platform.ui.components.StandardLoadingState
+import com.iraqischool.platform.ui.components.StandardSearchField
 import com.iraqischool.platform.ui.theme.AppBorderWidth
 import com.iraqischool.platform.ui.theme.AppComponentSizes
 import com.iraqischool.platform.ui.theme.AppRadii
 import com.iraqischool.platform.ui.theme.AppSpacing
 import com.iraqischool.platform.ui.theme.IraqiThemeTokens
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun AttendanceScreen(
   state: AttendanceUiState,
   onBackClick: () -> Unit,
   viewModel: AttendanceViewModel,
+  onOpenAcademicProfile: ((String) -> Unit)? = null,
 ) {
   BackHandler(onBack = onBackClick)
   var showCreate by remember { mutableStateOf(false) }
@@ -89,6 +99,7 @@ fun AttendanceScreen(
   var pendingDelete by remember { mutableStateOf<AttendanceRecordModel?>(null) }
   var deleteErrorAr by remember { mutableStateOf<String?>(null) }
   var dialogErrorAr by remember { mutableStateOf<String?>(null) }
+  var showFiltersSheet by remember { mutableStateOf(false) }
 
   val domain = IraqiThemeTokens.domainColors.dailyFollowup
   val statusColors = IraqiThemeTokens.statusColors
@@ -96,6 +107,8 @@ fun AttendanceScreen(
   val canCreate = LocalPermissionPolicy.isAllowed(state.activeRole, SchoolModule.ATTENDANCE_ABSENCE, ModuleAction.CREATE)
   val canUpdate = LocalPermissionPolicy.isAllowed(state.activeRole, SchoolModule.ATTENDANCE_ABSENCE, ModuleAction.UPDATE)
   val canDelete = LocalPermissionPolicy.isAllowed(state.activeRole, SchoolModule.ATTENDANCE_ABSENCE, ModuleAction.DELETE)
+  val canViewProfile = LocalPermissionPolicy.isAllowed(state.activeRole, SchoolModule.STUDENT_MANAGEMENT, ModuleAction.VIEW)
+  val openProfileAction = onOpenAcademicProfile?.takeIf { canViewProfile }
 
   val exactDate = state.dateFilterIso.trim().takeIf { LocalDateValidator.isValidIsoDate(it) }
   val selectedSection = state.sections.firstOrNull { it.id == state.sectionFilterId }
@@ -136,15 +149,24 @@ fun AttendanceScreen(
     }
   }
   val sessionUnrecordedTotal = (sectionActiveStudents.size - sessionRecordedCount).coerceAtLeast(0)
+  var bulkDraftStatuses by remember(selectedSection?.id, exactDate) {
+    mutableStateOf<Map<String, AttendanceStatus>>(emptyMap())
+  }
+  val activeDraftStatuses = remember(bulkDraftStatuses, unrecordedStudents) {
+    val unrecordedIds = unrecordedStudents.map { it.id }.toSet()
+    bulkDraftStatuses.filterKeys { it in unrecordedIds }
+  }
 
   val availableDates = remember(state.records) {
     state.records.map { it.attendanceDateIso }.distinct().sortedDescending().take(6)
   }
 
-  val hasActiveFilters = state.searchQuery.isNotBlank() ||
-    state.sectionFilterId != null ||
-    state.dateFilterIso.isNotBlank() ||
-    state.statusFilter != null
+  val activeSheetFilterCount =
+    (if (state.dateFilterIso.isNotBlank()) 1 else 0) +
+      (if (state.sectionFilterId != null) 1 else 0) +
+      (if (state.statusFilter != null) 1 else 0)
+
+  val hasActiveFilters = state.searchQuery.isNotBlank() || activeSheetFilterCount > 0
 
   val scopeLabel = buildString {
     append(selectedSection?.displayLabel ?: "كل الشعب")
@@ -158,10 +180,151 @@ fun AttendanceScreen(
     )
   }
 
+  if (showFiltersSheet) {
+    StandardBottomSheetFrame(
+      title = "تصفية سجلات الحضور",
+      subtitle = "حدّد التاريخ أو الشعبة أو الحالة لتضييق النتائج المعروضة.",
+      onDismissRequest = { showFiltersSheet = false },
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .weight(1f, fill = false)
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
+      ) {
+        UnifiedArabicDateField(
+          value = state.dateFilterIso,
+          onValueChange = viewModel::updateDateFilter,
+          label = "تصفية حسب التاريخ",
+          isOptional = true,
+          placeholder = "كل التواريخ",
+          fieldTestTag = "attendance_date_filter_input",
+        )
+
+        if (availableDates.isNotEmpty()) {
+          Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+            Text(
+              text = "تواريخ سريعة",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+              verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+            ) {
+              StandardFilterChip(
+                label = "كل التواريخ",
+                selected = state.dateFilterIso.isBlank(),
+                onClick = { viewModel.updateDateFilter("") },
+              )
+              availableDates.forEach { dateIso ->
+                StandardFilterChip(
+                  label = dateIso,
+                  selected = state.dateFilterIso.trim() == dateIso,
+                  onClick = { viewModel.updateDateFilter(dateIso) },
+                  modifier = Modifier.testTag("attendance_quick_date_$dateIso"),
+                )
+              }
+            }
+          }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+          Text(
+            text = "الشعبة الدراسية",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+          ) {
+            StandardFilterChip(
+              label = "كل الشعب",
+              selected = state.sectionFilterId == null,
+              leadingIcon = Icons.Outlined.Groups,
+              onClick = { viewModel.selectSectionFilter(null) },
+            )
+            state.sections.forEach { sec ->
+              StandardFilterChip(
+                label = sec.displayLabel,
+                selected = state.sectionFilterId == sec.id,
+                onClick = { viewModel.selectSectionFilter(sec.id) },
+                modifier = Modifier.testTag("attendance_sheet_section_chip_${sec.id}"),
+              )
+            }
+          }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+          Text(
+            text = "حالة الحضور",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+          ) {
+            StandardFilterChip(
+              label = "كل الحالات",
+              selected = state.statusFilter == null,
+              onClick = { viewModel.selectStatusFilter(null) },
+            )
+            AttendanceStatus.entries.forEach { st ->
+              val visual = attendanceStatusVisual(st)
+              StandardFilterChip(
+                label = st.labelAr,
+                selected = state.statusFilter == st,
+                leadingIcon = visual.icon,
+                onClick = { viewModel.selectStatusFilter(st) },
+                modifier = Modifier.testTag("attendance_status_chip_${st.name}"),
+              )
+            }
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        OutlinedButton(
+          onClick = {
+            viewModel.updateDateFilter("")
+            viewModel.selectSectionFilter(null)
+            viewModel.selectStatusFilter(null)
+          },
+          enabled = activeSheetFilterCount > 0,
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = AppComponentSizes.minTouchTarget)
+            .testTag("attendance_sheet_reset_button"),
+        ) {
+          Text("مسح الكل")
+        }
+        Button(
+          onClick = { showFiltersSheet = false },
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = AppComponentSizes.minTouchTarget)
+            .testTag("attendance_sheet_apply_button"),
+        ) {
+          Text("عرض النتائج (${state.filteredRecords.size})")
+        }
+      }
+    }
+  }
+
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.navigationBars,
-    topBar = { PlatformTopBar(title = "الحضور والغياب", onBackClick = onBackClick) },
+    topBar = { PlatformTopBar(title = "الغياب والحضور", onBackClick = onBackClick) },
     floatingActionButton = {
       if (canCreate && state.deniedMessageAr == null) {
         FloatingActionButton(
@@ -186,7 +349,6 @@ fun AttendanceScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(AppSpacing.itemGap),
       ) {
-        item { PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR) }
         item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
 
         if (state.isLoading) {
@@ -234,141 +396,192 @@ fun AttendanceScreen(
           }
 
           item {
-            Surface(
-              color = MaterialTheme.colorScheme.surfaceContainerLowest,
-              shape = RoundedCornerShape(AppRadii.card),
-              border = BorderStroke(AppBorderWidth.hairline, MaterialTheme.colorScheme.outlineVariant),
+            Column(
               modifier = Modifier.fillMaxWidth(),
+              verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
             ) {
-              Column(
-                modifier = Modifier.padding(AppSpacing.md),
-                verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
               ) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
-                ) {
-                  OutlinedTextField(
-                    value = state.searchQuery,
-                    onValueChange = viewModel::updateSearch,
-                    placeholder = { Text("بحث باسم الطالب أو الرمز…") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                    trailingIcon = if (state.searchQuery.isNotBlank()) {
-                      {
-                        IconButton(onClick = { viewModel.updateSearch("") }) {
-                          Icon(Icons.Outlined.Clear, contentDescription = "مسح البحث")
-                        }
+                StandardSearchField(
+                  query = state.searchQuery,
+                  onQueryChange = viewModel::updateSearch,
+                  placeholder = "بحث باسم الطالب أو الرمز…",
+                  testTagPrefix = "attendance_search",
+                  modifier = Modifier.weight(1f),
+                )
+                StandardFilterChip(
+                  label = "تصفية",
+                  selected = activeSheetFilterCount > 0,
+                  onClick = { showFiltersSheet = true },
+                  leadingIcon = AppIcons.filter,
+                  countText = if (activeSheetFilterCount > 0) "$activeSheetFilterCount" else null,
+                  modifier = Modifier.testTag("attendance_open_filters_button"),
+                )
+              }
+
+              LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                item(key = "quick_today_chip") {
+                  val isTodaySelected = state.dateFilterIso.trim() == state.todayIso
+                  StandardFilterChip(
+                    label = "اليوم: ${state.todayIso}",
+                    selected = isTodaySelected,
+                    leadingIcon = Icons.Outlined.CalendarMonth,
+                    onClick = {
+                      if (isTodaySelected) {
+                        viewModel.updateDateFilter("")
+                      } else {
+                        viewModel.updateDateFilter(state.todayIso)
                       }
-                    } else {
-                      null
                     },
-                    singleLine = true,
-                    shape = RoundedCornerShape(AppRadii.input),
-                    modifier = Modifier.weight(1f).testTag("attendance_search_input"),
+                    modifier = Modifier.testTag("attendance_today_date_chip"),
                   )
                 }
+                item(key = "sec_all") {
+                  StandardFilterChip(
+                    label = "كل الشعب",
+                    selected = state.sectionFilterId == null,
+                    leadingIcon = Icons.Outlined.Groups,
+                    onClick = { viewModel.selectSectionFilter(null) },
+                  )
+                }
+                items(state.sections, key = { it.id }) { sec ->
+                  StandardFilterChip(
+                    label = sec.displayLabel,
+                    selected = state.sectionFilterId == sec.id,
+                    onClick = { viewModel.selectSectionFilter(sec.id) },
+                    modifier = Modifier.testTag("attendance_section_chip_${sec.id}"),
+                  )
+                }
+              }
 
-                UnifiedArabicDateField(
-                  value = state.dateFilterIso,
-                  onValueChange = viewModel::updateDateFilter,
-                  label = "تصفية حسب التاريخ",
-                  isOptional = true,
-                  placeholder = "كل التواريخ",
-                  fieldTestTag = "attendance_date_filter_input",
-                )
-
-                if (availableDates.isNotEmpty()) {
-                  FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
-                  ) {
-                    FilterChip(
-                      selected = state.dateFilterIso.isBlank(),
-                      onClick = { viewModel.updateDateFilter("") },
-                      label = { Text("كل التواريخ") },
-                      modifier = Modifier.heightIn(min = AppComponentSizes.minTouchTarget),
-                    )
-                    availableDates.forEach { dateIso ->
+              if (state.dateFilterIso.isNotBlank() || state.statusFilter != null) {
+                LazyRow(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  if (state.dateFilterIso.isNotBlank()) {
+                    item(key = "active_date") {
                       FilterChip(
-                        selected = state.dateFilterIso.trim() == dateIso,
-                        onClick = { viewModel.updateDateFilter(dateIso) },
-                        label = { Text(dateIso) },
+                        selected = true,
+                        onClick = { viewModel.updateDateFilter("") },
+                        label = { Text("التاريخ: ${state.dateFilterIso.trim()}") },
+                        trailingIcon = {
+                          Icon(
+                            imageVector = AppIcons.close,
+                            contentDescription = "إزالة تصفية التاريخ",
+                            modifier = Modifier.size(AppComponentSizes.iconSm),
+                          )
+                        },
+                        shape = RoundedCornerShape(AppRadii.small),
+                        colors = FilterChipDefaults.filterChipColors(
+                          selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                          selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                          selectedTrailingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
                         modifier = Modifier
-                          .heightIn(min = AppComponentSizes.minTouchTarget)
-                          .testTag("attendance_quick_date_$dateIso"),
+                          .heightIn(min = AppComponentSizes.chipMinHeight)
+                          .testTag("attendance_active_date_chip"),
                       )
                     }
                   }
-                }
-
-                Text(
-                  text = "الشعبة الدراسية",
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                  horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
-                  verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
-                ) {
-                  FilterChip(
-                    selected = state.sectionFilterId == null,
-                    onClick = { viewModel.selectSectionFilter(null) },
-                    leadingIcon = {
-                      Icon(
-                        imageVector = Icons.Outlined.Groups,
-                        contentDescription = null,
-                        modifier = Modifier.size(AppComponentSizes.iconSm),
+                  if (state.statusFilter != null) {
+                    val activeStatus = state.statusFilter
+                    item(key = "active_status") {
+                      FilterChip(
+                        selected = true,
+                        onClick = { viewModel.selectStatusFilter(null) },
+                        label = { Text("الحالة: ${activeStatus.labelAr}") },
+                        trailingIcon = {
+                          Icon(
+                            imageVector = AppIcons.close,
+                            contentDescription = "إزالة تصفية الحالة",
+                            modifier = Modifier.size(AppComponentSizes.iconSm),
+                          )
+                        },
+                        shape = RoundedCornerShape(AppRadii.small),
+                        colors = FilterChipDefaults.filterChipColors(
+                          selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                          selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                          selectedTrailingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                        modifier = Modifier
+                          .heightIn(min = AppComponentSizes.chipMinHeight)
+                          .testTag("attendance_active_status_chip"),
                       )
-                    },
-                    label = { Text("كل الشعب") },
-                    modifier = Modifier.heightIn(min = AppComponentSizes.minTouchTarget),
-                  )
-                  state.sections.forEach { sec ->
-                    FilterChip(
-                      selected = state.sectionFilterId == sec.id,
-                      onClick = { viewModel.selectSectionFilter(sec.id) },
-                      label = { Text(sec.displayLabel) },
+                    }
+                  }
+                  item(key = "reset_filters") {
+                    TextButton(
+                      onClick = {
+                        viewModel.updateDateFilter("")
+                        viewModel.selectSectionFilter(null)
+                        viewModel.selectStatusFilter(null)
+                      },
                       modifier = Modifier
                         .heightIn(min = AppComponentSizes.minTouchTarget)
-                        .testTag("attendance_section_chip_${sec.id}"),
-                    )
+                        .testTag("attendance_reset_filters_button"),
+                    ) {
+                      Text("مسح الفلاتر")
+                    }
                   }
                 }
+              }
+            }
+          }
 
-                Text(
-                  text = "تصفية حسب الحالة",
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                  horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
-                  verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+          if (canCreate && exactDate == null && selectedSection != null) {
+            item(key = "quick_use_today_card") {
+              Surface(
+                color = domain.softContainer.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(AppRadii.card),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("attendance_use_today_card"),
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(AppSpacing.md),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
                 ) {
-                  FilterChip(
-                    selected = state.statusFilter == null,
-                    onClick = { viewModel.selectStatusFilter(null) },
-                    label = { Text("كل الحالات") },
-                    modifier = Modifier.heightIn(min = AppComponentSizes.minTouchTarget),
+                  Icon(
+                    imageVector = Icons.Outlined.CalendarMonth,
+                    contentDescription = null,
+                    tint = domain.text,
+                    modifier = Modifier.size(AppComponentSizes.iconLg),
                   )
-                  AttendanceStatus.entries.forEach { st ->
-                    val visual = attendanceStatusVisual(st)
-                    FilterChip(
-                      selected = state.statusFilter == st,
-                      onClick = { viewModel.selectStatusFilter(st) },
-                      leadingIcon = {
-                        Icon(
-                          imageVector = visual.icon,
-                          contentDescription = null,
-                          modifier = Modifier.size(AppComponentSizes.iconSm),
-                        )
-                      },
-                      label = { Text(st.labelAr) },
-                      modifier = Modifier
-                        .heightIn(min = AppComponentSizes.minTouchTarget)
-                        .testTag("attendance_status_chip_${st.name}"),
+                  Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs),
+                  ) {
+                    Text(
+                      text = "جاهز للرصد الجماعي — ${selectedSection.displayLabel}",
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.SemiBold,
+                      color = MaterialTheme.colorScheme.onSurface,
                     )
+                    Text(
+                      text = "اختر تاريخ اليوم (${state.todayIso}) لإظهار الطلاب غير المسجلين مباشرة.",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  TextButton(
+                    onClick = { viewModel.updateDateFilter(state.todayIso) },
+                    modifier = Modifier
+                      .heightIn(min = AppComponentSizes.minTouchTarget)
+                      .testTag("attendance_use_today_for_bulk_button"),
+                  ) {
+                    Text("اختيار اليوم")
                   }
                 }
               }
@@ -379,24 +592,56 @@ fun AttendanceScreen(
             item {
               DomainSectionHeader(
                 title = "رصد سريع للطلاب غير المسجلين",
-                subtitle = "اختر حالة كل طالب مباشرة لحفظها فوراً بتاريخ $exactDate",
+                subtitle = if (activeDraftStatuses.isNotEmpty()) {
+                  "عدّل حالات الاستثناء ثم اضغط «حفظ الجلسة» بتاريخ $exactDate"
+                } else {
+                  "اختر حالة كل طالب للحفظ الفوري أو استخدم الرصد الجماعي بتاريخ $exactDate"
+                },
                 icon = Icons.Outlined.PersonAddAlt1,
                 domainPalette = domain,
                 trailingCountLabel = "${unrecordedStudents.size} غير مسجل",
+              )
+            }
+            item {
+              BulkAttendanceControlCard(
+                unrecordedCount = unrecordedStudents.size,
+                draftStatuses = activeDraftStatuses,
+                isSaving = state.isSaving,
+                onMarkAllPresent = {
+                  bulkDraftStatuses = unrecordedStudents.associate { it.id to AttendanceStatus.PRESENT }
+                },
+                onSaveBatch = {
+                  val entries = activeDraftStatuses.map { (studentId, status) ->
+                    BulkAttendanceEntry(studentId = studentId, status = status)
+                  }
+                  viewModel.recordAttendanceBatch(
+                    sectionId = selectedSection.id,
+                    dateIso = exactDate,
+                    entries = entries,
+                    onSuccess = { bulkDraftStatuses = emptyMap() },
+                  )
+                },
+                onClearDraft = { bulkDraftStatuses = emptyMap() },
               )
             }
             items(unrecordedStudents, key = { "unrec_${it.id}" }) { student ->
               UnrecordedStudentQuickRow(
                 student = student,
                 isSaving = state.isSaving,
+                selectedDraftStatus = activeDraftStatuses[student.id],
+                onOpenProfile = openProfileAction?.let { callback -> { callback(student.id) } },
                 onQuickRecord = { status ->
-                  viewModel.recordAttendance(
-                    sectionId = selectedSection.id,
-                    studentId = student.id,
-                    dateIso = exactDate,
-                    status = status,
-                    note = "",
-                  )
+                  if (activeDraftStatuses.isNotEmpty()) {
+                    bulkDraftStatuses = activeDraftStatuses + (student.id to status)
+                  } else {
+                    viewModel.recordAttendance(
+                      sectionId = selectedSection.id,
+                      studentId = student.id,
+                      dateIso = exactDate,
+                      status = status,
+                      note = "",
+                    )
+                  }
                 },
               )
             }
@@ -452,6 +697,7 @@ fun AttendanceScreen(
                 canUpdate = canUpdate,
                 canDelete = canDelete,
                 isBusy = state.isSaving,
+                onOpenProfile = openProfileAction?.let { callback -> { callback(rec.studentId) } },
                 onEdit = { dialogErrorAr = null; editing = rec },
                 onDeleteRequest = {
                   deleteErrorAr = null
@@ -473,7 +719,8 @@ fun AttendanceScreen(
       isSaving = state.isSaving,
       externalErrorAr = dialogErrorAr,
       initialSectionId = state.sectionFilterId,
-      initialDateIso = exactDate ?: availableDates.firstOrNull() ?: "2026-12-21",
+      initialDateIso = exactDate ?: state.todayIso,
+      todayIso = state.todayIso,
       onDismiss = {
         if (!state.isSaving) {
           showCreate = false
@@ -564,9 +811,11 @@ private fun AttendanceRowCard(
   canUpdate: Boolean,
   canDelete: Boolean,
   isBusy: Boolean,
+  onOpenProfile: (() -> Unit)?,
   onEdit: () -> Unit,
   onDeleteRequest: () -> Unit,
 ) {
+  val domain = IraqiThemeTokens.domainColors.dailyFollowup
   val visual = attendanceStatusVisual(record.status)
   Surface(
     color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -611,6 +860,20 @@ private fun AttendanceRowCard(
               modifier = Modifier.padding(horizontal = AppSpacing.sm, vertical = 2.dp),
             )
           }
+        }
+      }
+      if (onOpenProfile != null) {
+        IconButton(
+          onClick = onOpenProfile,
+          enabled = !isBusy,
+          modifier = Modifier.testTag("attendance_open_profile_${record.studentCode}_${record.attendanceDateIso}"),
+        ) {
+          Icon(
+            imageVector = Icons.Outlined.Badge,
+            contentDescription = "عرض الملف الأكاديمي للطالب ${record.studentName}",
+            tint = domain.text,
+            modifier = Modifier.size(AppComponentSizes.iconMd),
+          )
         }
       }
       if (canUpdate) {

@@ -54,9 +54,16 @@ fun StudentFormDialog(
   ) -> Unit,
   isSaving: Boolean = false,
   externalErrorAr: String? = null,
+  preselectedSectionId: String? = null,
 ) {
-  val recordKey = existing?.id ?: "new"
-  var sectionId by remember(recordKey) { mutableStateOf(existing?.sectionId ?: sections.firstOrNull()?.id.orEmpty()) }
+  val recordKey = existing?.id ?: "new_${preselectedSectionId.orEmpty()}"
+  var sectionId by remember(recordKey) {
+    mutableStateOf(
+      existing?.sectionId
+        ?: preselectedSectionId?.takeIf { id -> sections.any { it.id == id } }
+        ?: sections.firstOrNull()?.id.orEmpty(),
+    )
+  }
   var code by remember(recordKey) { mutableStateOf(existing?.studentCode ?: "") }
   var name by remember(recordKey) { mutableStateOf(existing?.fullName ?: "") }
   var gender by remember(recordKey) { mutableStateOf(existing?.gender ?: StudentGender.MALE) }

@@ -36,7 +36,10 @@ class LocalSchoolFoundationRepository(
   private val idGenerator: () -> String = { UUID.randomUUID().toString() },
 ) {
 
-  suspend fun ensureDemoSchoolSeeded() = seeder.ensureSeeded()
+  suspend fun ensureDemoSchoolSeeded(
+    schoolType: com.iraqischool.platform.local.model.SchoolType = com.iraqischool.platform.local.model.SchoolType.PRIVATE,
+    lockSchoolType: Boolean = true,
+  ) = seeder.ensureSeeded(schoolType = schoolType, lockSchoolType = lockSchoolType)
 
   fun observePrimarySchool(): Flow<LocalSchoolInfo?> =
     dao.observePrimarySchool().map { it?.toDomain() }
@@ -49,6 +52,9 @@ class LocalSchoolFoundationRepository(
 
   fun observeRecentAuditLogs(schoolId: String, limit: Int = 40): Flow<List<LocalAuditEntry>> =
     dao.observeRecentAuditLogs(schoolId, limit).map { list -> list.map { it.toDomain() } }
+
+  suspend fun countAuditLogs(schoolId: String): Int =
+    dao.countAuditLogs(schoolId)
 
   fun observeLatestSeedStatus(): Flow<LocalSeedStatus?> =
     dao.observeLatestSeedMetadata().map { it?.toDomain() }
@@ -150,6 +156,82 @@ class LocalSchoolFoundationRepository(
         action = ModuleAction.UPDATE.name,
         allowed = true,
         summaryAr = "تحديث بيانات المدرسة المحلية إلى «$cleanName» ($cleanDistrict).",
+      )
+      LocalRepositoryResult.Success(updated)
+    }
+  }
+
+  /**
+   * One-time initial school type configuration (`PRINCIPAL` only).
+   * Atomically locks `schoolTypeLocked = true` in SQLite so subsequent changes are rejected.
+   * Normal [updateSchoolProfile] intentionally excludes `schoolType`.
+   */
+  suspend fun configureSchoolTypeInitial(
+    schoolId: String,
+    actorRole: SchoolRole,
+    actorProfileId: String,
+    schoolType: com.iraqischool.platform.local.model.SchoolType,
+  ): LocalRepositoryResult<LocalSchoolInfo> {
+    val decision = authGuard.check(actorRole, SchoolModule.SCHOOL_MANAGEMENT, ModuleAction.UPDATE)
+    if (decision is LocalAccessDecision.Denied) {
+      insertAudit(
+        schoolId = schoolId,
+        actorProfileId = actorProfileId,
+        actorRole = actorRole,
+        module = SchoolModule.SCHOOL_MANAGEMENT.name,
+        action = "CONFIGURE_SCHOOL_TYPE",
+        allowed = false,
+        summaryAr = decision.reasonAr,
+      )
+      return LocalRepositoryResult.Denied(decision)
+    }
+
+    return runSafeDbWrite(operation = "configureSchoolTypeInitial") {
+      val existing = dao.getSchoolById(schoolId)
+        ?: return@runSafeDbWrite LocalRepositoryResult.NotFound("لم يتم العثور على المدرسة المحلية.")
+      if (existing.schoolTypeLocked) {
+        val reason = "نوع المدرسة مقفول بعد التأسيس ولا يمكن تغييره من هذا المسار."
+        insertAudit(
+          schoolId = schoolId,
+          actorProfileId = actorProfileId,
+          actorRole = actorRole,
+          module = SchoolModule.SCHOOL_MANAGEMENT.name,
+          action = "CONFIGURE_SCHOOL_TYPE_LOCKED",
+          allowed = false,
+          summaryAr = reason,
+        )
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError(reason)
+      }
+      val now = nowEpochMsProvider()
+      val updatedRows = dao.configureSchoolTypeLocked(
+        schoolId = existing.id,
+        schoolType = schoolType.name,
+        configuredAtEpochMs = now,
+        updatedAtEpochMs = now,
+      )
+      if (updatedRows == 0) {
+        val reason = "تعذّر تهيئة نوع المدرسة لأن الإعداد مقفول مسبقاً."
+        insertAudit(
+          schoolId = schoolId,
+          actorProfileId = actorProfileId,
+          actorRole = actorRole,
+          module = SchoolModule.SCHOOL_MANAGEMENT.name,
+          action = "CONFIGURE_SCHOOL_TYPE_LOCKED",
+          allowed = false,
+          summaryAr = reason,
+        )
+        return@runSafeDbWrite LocalRepositoryResult.ValidationError(reason)
+      }
+      val updated = dao.getSchoolById(schoolId)?.toDomain()
+        ?: return@runSafeDbWrite LocalRepositoryResult.Failure("تعذّرت قراءة بيانات المدرسة بعد تهيئة النوع.")
+      insertAudit(
+        schoolId = schoolId,
+        actorProfileId = actorProfileId,
+        actorRole = actorRole,
+        module = SchoolModule.SCHOOL_MANAGEMENT.name,
+        action = "CONFIGURE_SCHOOL_TYPE",
+        allowed = true,
+        summaryAr = "تم تحديد نوع المدرسة إلى «${schoolType.labelAr}» وقفله بعد التأسيس.",
       )
       LocalRepositoryResult.Success(updated)
     }
@@ -304,6 +386,10 @@ class LocalSchoolFoundationRepository(
     seedVersion = seedVersion,
     createdAtEpochMs = createdAtEpochMs,
     updatedAtEpochMs = updatedAtEpochMs,
+    schoolType = com.iraqischool.platform.local.model.SchoolType.fromWireValue(schoolType)
+      ?: com.iraqischool.platform.local.model.SchoolType.GOVERNMENT,
+    schoolTypeLocked = schoolTypeLocked,
+    schoolTypeConfiguredAtEpochMs = schoolTypeConfiguredAtEpochMs,
   )
 
   private fun LocalAcademicYearEntity.toDomain() = LocalAcademicYear(

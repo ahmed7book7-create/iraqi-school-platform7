@@ -268,7 +268,9 @@ class A1DeletionSafetyTest {
       }
     }
     waitUntil { !vm.uiState.value.isLoading && vm.uiState.value.events.any { it.id == "evt_demo_weekly_assembly" } }
-
+    val weeklyTitle = vm.uiState.value.events.first { it.id == "evt_demo_weekly_assembly" }.title
+    composeRule.runOnIdle { vm.updateEventSearch(weeklyTitle) }
+    composeRule.waitForIdle()
     composeRule.onNodeWithTag("calendar_tasks_list").performScrollToNode(hasTestTag("delete_event_evt_demo_weekly_assembly"))
     composeRule.onAllNodesWithTag("delete_event_evt_demo_weekly_assembly").onFirst().performClick()
     composeRule.waitForIdle()
@@ -449,7 +451,9 @@ class A1DeletionSafetyTest {
       }
     }
     waitUntil { !vm.uiState.value.isLoading && vm.uiState.value.events.any { it.id == "evt_demo_weekly_assembly" } }
-
+    val weeklyTitle = vm.uiState.value.events.first { it.id == "evt_demo_weekly_assembly" }.title
+    composeRule.runOnIdle { vm.updateEventSearch(weeklyTitle) }
+    composeRule.waitForIdle()
     composeRule.onNodeWithTag("calendar_tasks_list").performScrollToNode(hasTestTag("delete_event_evt_demo_weekly_assembly"))
     composeRule.onAllNodesWithTag("delete_event_evt_demo_weekly_assembly").onFirst().performClick()
     composeRule.waitForIdle()
@@ -541,12 +545,16 @@ class A1DeletionSafetyTest {
         DigitalOfficeScreen(state = state, onBackClick = {}, viewModel = vm)
       }
     }
-    waitUntil { !vm.uiState.value.isLoading && vm.uiState.value.documents.any { it.id == draftIdA } }
+    waitUntil {
+      !vm.uiState.value.isLoading && vm.uiState.value.correspondenceDocs.any { it.id == draftIdA }
+    }
 
-    composeRule.onNodeWithTag("delete_draft_$refA").performClick()
+    composeRule.onNodeWithTag("office_content_list")
+      .performScrollToNode(hasTestTag("office_doc_card_$refA"))
+    composeRule.onNodeWithTag("delete_draft_$refA").performScrollTo().performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("office_delete_dialog_warning").assertIsDisplayed()
-    composeRule.onNodeWithTag("office_delete_dialog_warning").assertTextContains("Workflow Logs", substring = true)
+    composeRule.onNodeWithTag("office_delete_dialog_warning").assertTextContains("سجلات متابعتها", substring = true)
     composeRule.onNodeWithTag("office_delete_dialog_warning").assertTextContains("لا يتوفر تراجع", substring = true)
 
     // Confirm delete -> removes draft A + its logs ONLY, leaves draft B + its logs intact.

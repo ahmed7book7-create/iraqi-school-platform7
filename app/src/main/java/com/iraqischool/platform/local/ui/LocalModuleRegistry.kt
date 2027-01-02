@@ -28,7 +28,7 @@ enum class ModuleCategory(
   ),
   DAILY_FOLLOWUP_CALENDAR(
     titleAr = "المتابعة اليومية والتقويم",
-    subtitleAr = "الحضور والغياب، الدرجات والامتحانات، والتقويم والمهام",
+    subtitleAr = "الغياب والحضور، الإحصاء الدراسي، والتقويم والمهام",
     order = 2,
   ),
   ADMIN_FINANCE(
@@ -77,16 +77,30 @@ object LocalModuleRegistry {
 
   /**
    * Returns up to 4 daily operational shortcuts strictly permitted for [role].
+   * For [SchoolRole.PRINCIPAL], prioritizes attendance, students, grades, and finance
+   * (on PRIVATE schools) or digital office (on GOVERNMENT schools).
    * Never exposes unauthorized modules as shortcuts on the executive dashboard.
    */
-  fun quickShortcutsForRole(role: SchoolRole): List<ModuleDisplaySpec> {
+  fun quickShortcutsForRole(
+    role: SchoolRole,
+    schoolType: com.iraqischool.platform.local.model.SchoolType? = null,
+  ): List<ModuleDisplaySpec> {
     val preferred = when (role) {
-      SchoolRole.PRINCIPAL -> listOf(
-        SchoolModule.ATTENDANCE_ABSENCE,
-        SchoolModule.GRADES_EXAMS,
-        SchoolModule.DIGITAL_OFFICE,
-        SchoolModule.ANALYTICS_DATA_QUALITY,
-      )
+      SchoolRole.PRINCIPAL -> if (schoolType == com.iraqischool.platform.local.model.SchoolType.PRIVATE) {
+        listOf(
+          SchoolModule.ATTENDANCE_ABSENCE,
+          SchoolModule.STUDENT_MANAGEMENT,
+          SchoolModule.GRADES_EXAMS,
+          SchoolModule.FINANCIAL_MANAGEMENT,
+        )
+      } else {
+        listOf(
+          SchoolModule.ATTENDANCE_ABSENCE,
+          SchoolModule.STUDENT_MANAGEMENT,
+          SchoolModule.GRADES_EXAMS,
+          SchoolModule.DIGITAL_OFFICE,
+        )
+      }
       SchoolRole.VICE_PRINCIPAL -> listOf(
         SchoolModule.ATTENDANCE_ABSENCE,
         SchoolModule.GRADES_EXAMS,

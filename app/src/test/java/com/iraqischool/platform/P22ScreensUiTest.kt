@@ -130,7 +130,6 @@ class P22ScreensUiTest {
     }
 
     waitUntil { !vm.uiState.value.isLoading && vm.uiState.value.snapshot != null }
-    composeRule.onNodeWithTag("persistent_demo_disclaimer_banner").assertIsDisplayed()
     composeRule.onNodeWithTag("school_admin_fab").assertIsDisplayed()
 
     composeRule.onNodeWithTag("school_tab_1").performClick()
@@ -160,7 +159,6 @@ class P22ScreensUiTest {
     }
 
     waitUntil { !vm.uiState.value.isLoading && vm.uiState.value.teachers.isNotEmpty() }
-    composeRule.onNodeWithTag("persistent_demo_disclaimer_banner").assertIsDisplayed()
     composeRule.onNodeWithTag("add_teacher_fab").assertIsDisplayed()
     composeRule.onNodeWithTag("teacher_search_input").performTextInput("TCH-DEMO-02")
     composeRule.waitForIdle()
@@ -192,7 +190,6 @@ class P22ScreensUiTest {
     }
 
     waitUntil { !vm.uiState.value.isLoading && vm.uiState.value.students.isNotEmpty() }
-    composeRule.onNodeWithTag("persistent_demo_disclaimer_banner").assertIsDisplayed()
     composeRule.onNodeWithTag("add_student_fab").assertIsDisplayed()
     composeRule.onNodeWithTag("student_search_input").performTextInput("STD-DEMO-104")
     composeRule.waitForIdle()

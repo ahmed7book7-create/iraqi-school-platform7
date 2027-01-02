@@ -56,6 +56,7 @@ import com.iraqischool.platform.local.model.VoucherStatus
 import com.iraqischool.platform.local.model.VoucherType
 import com.iraqischool.platform.local.security.CalendarTasksPermissionRules
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
+import com.iraqischool.platform.local.security.SchoolTypePolicy
 import com.iraqischool.platform.local.security.TeacherScope
 import com.iraqischool.platform.local.security.TeacherScopeResolver
 import com.iraqischool.platform.ui.components.StatusTone
@@ -144,12 +145,19 @@ class LocalDashboardRepository(
     }
 
     val finFlow = combine(
+      schoolDao.observeSchoolById(schoolId),
       if (allowFinance) schoolDao.observeAcademicYears(schoolId) else flowOf(emptyList()),
       if (allowFinance) financeDao.observeCategories(schoolId) else flowOf(emptyList()),
       if (allowFinance) financeDao.observeInvoices(schoolId) else flowOf(emptyList()),
       if (allowFinance) financeDao.observeVouchers(schoolId) else flowOf(emptyList()),
-    ) { years, categories, invoices, vouchers ->
-      FinancePart(years, categories, invoices, vouchers)
+    ) { schoolEntity, years, categories, invoices, vouchers ->
+      FinancePart(
+        schoolTypeRaw = schoolEntity?.schoolType,
+        years = years,
+        categories = categories,
+        invoices = invoices,
+        vouchers = vouchers,
+      )
     }
 
     val systemFlow = if (isTechAdmin && allowSchool) {
@@ -187,6 +195,8 @@ class LocalDashboardRepository(
     ) { (scope, sys), people, academic, ops, fin ->
       val todayIso = todayIsoProvider()
 
+      val resolvedCaps = SchoolTypePolicy.resolveRestrictive(fin.schoolTypeRaw)
+
       if (scope is TeacherScope.EmptyBlockedScope) {
         return@combine LocalDashboardSnapshot(
           role = actorRole,
@@ -209,6 +219,7 @@ class LocalDashboardRepository(
               targetModule = SchoolModule.SCHOOL_MANAGEMENT,
             ),
           ),
+          schoolType = resolvedCaps.schoolType,
         )
       }
 
@@ -330,7 +341,7 @@ class LocalDashboardRepository(
       } else null
 
       val financeSummary = if (allowFinance) {
-        computeFinanceSummary(fin, todayIso)
+        computeFinanceSummary(fin, todayIso, resolvedCaps.tuitionReportsEnabled)
       } else null
 
       val officeSummary = if (allowOffice) {
@@ -386,6 +397,7 @@ class LocalDashboardRepository(
         education = eduSummary,
         system = sys,
         alerts = alerts,
+        schoolType = resolvedCaps.schoolType,
       )
     }.flowOn(Dispatchers.Default)
   }
@@ -393,6 +405,7 @@ class LocalDashboardRepository(
   private fun computeFinanceSummary(
     fin: FinancePart,
     todayIso: String,
+    tuitionReportsEnabled: Boolean,
   ): DashboardFinanceSummary {
     val catModels = fin.categories.map { c ->
       FinanceCategoryModel(
@@ -416,31 +429,35 @@ class LocalDashboardRepository(
       .groupBy { it.invoiceId!! }
       .mapValues { (_, list) -> list.fold(0L) { acc, v -> acc + v.amountIqd } }
 
-    val invModels = fin.invoices.map { i ->
-      val paid = paidByInv[i.id] ?: 0L
-      StudentInvoiceModel(
-        id = i.id,
-        schoolId = i.schoolId,
-        academicYearId = i.academicYearId,
-        academicYearLabel = "",
-        studentId = i.studentId,
-        studentName = "",
-        studentCode = "",
-        categoryId = i.categoryId,
-        categoryNameAr = "",
-        invoiceNumber = i.invoiceNumber,
-        title = i.title,
-        dueDateIso = i.dueDateIso,
-        grossAmountIqd = i.grossAmountIqd,
-        discountIqd = i.discountIqd,
-        netAmountIqd = i.netAmountIqd,
-        paidIqd = paid,
-        remainingIqd = (i.netAmountIqd - paid).coerceAtLeast(0L),
-        status = runCatching { InvoiceStatus.valueOf(i.status) }.getOrDefault(InvoiceStatus.UNPAID),
-        cancelReasonAr = i.cancelReasonAr,
-        isArchived = i.isArchived,
-        isDemoData = i.isDemoData,
-      )
+    val invModels = if (tuitionReportsEnabled) {
+      fin.invoices.map { i ->
+        val paid = paidByInv[i.id] ?: 0L
+        StudentInvoiceModel(
+          id = i.id,
+          schoolId = i.schoolId,
+          academicYearId = i.academicYearId,
+          academicYearLabel = "",
+          studentId = i.studentId,
+          studentName = "",
+          studentCode = "",
+          categoryId = i.categoryId,
+          categoryNameAr = "",
+          invoiceNumber = i.invoiceNumber,
+          title = i.title,
+          dueDateIso = i.dueDateIso,
+          grossAmountIqd = i.grossAmountIqd,
+          discountIqd = i.discountIqd,
+          netAmountIqd = i.netAmountIqd,
+          paidIqd = paid,
+          remainingIqd = (i.netAmountIqd - paid).coerceAtLeast(0L),
+          status = runCatching { InvoiceStatus.valueOf(i.status) }.getOrDefault(InvoiceStatus.UNPAID),
+          cancelReasonAr = i.cancelReasonAr,
+          isArchived = i.isArchived,
+          isDemoData = i.isDemoData,
+        )
+      }
+    } else {
+      emptyList()
     }
 
     val vchModels = fin.vouchers.map { v ->
@@ -472,7 +489,26 @@ class LocalDashboardRepository(
       )
     }
 
-    val report = IqdMoneyUtils.computeReport(catModels, invModels, vchModels)
+    val report = IqdMoneyUtils.computeReport(
+      categories = catModels,
+      invoices = invModels,
+      vouchers = vchModels,
+      includeTuitionMetrics = tuitionReportsEnabled,
+    )
+    if (!tuitionReportsEnabled) {
+      return DashboardFinanceSummary(
+        totalRevenueIqd = report.totalRevenueIqd,
+        totalExpensesIqd = report.totalExpensesIqd,
+        netBalanceIqd = report.netBalanceIqd,
+        totalOutstandingIqd = 0L,
+        unpaidOrPartialInvoicesCount = 0,
+        overdueInvoicesCount = 0,
+        activeInvoicesCount = 0,
+        activeInvoicesUnpaidOrPartialCount = 0,
+        activeInvoicesOverdueCount = 0,
+        tuitionEnabled = false,
+      )
+    }
     val activePayable = invModels.filter {
       !it.isArchived && it.status != InvoiceStatus.CANCELLED && it.remainingIqd > 0L
     }
@@ -498,6 +534,7 @@ class LocalDashboardRepository(
       activeInvoicesCount = currentYearEligibleInvoices.size,
       activeInvoicesUnpaidOrPartialCount = currentYearPayable.size,
       activeInvoicesOverdueCount = currentYearPayable.count { it.dueDateIso < todayIso },
+      tuitionEnabled = true,
     )
   }
 
@@ -512,14 +549,14 @@ class LocalDashboardRepository(
   ): List<DashboardAlertItem> {
     val alerts = mutableListOf<DashboardAlertItem>()
 
-    if (finance != null && finance.overdueInvoicesCount > 0) {
+    if (finance != null && finance.tuitionEnabled && finance.overdueInvoicesCount > 0) {
       alerts += DashboardAlertItem(
         id = "alert_overdue_invoices",
         titleAr = "فواتير متأخرة السداد",
         detailAr = "يوجد ${finance.overdueInvoicesCount} فاتورة تجاوزت تاريخ الاستحقاق ولم تُسدَّد بالكامل.",
         tone = StatusTone.ERROR,
         targetModule = SchoolModule.FINANCIAL_MANAGEMENT,
-        targetTabIndex = 1, // FinancialTab.INVOICES
+        targetTabId = "fin_tab_invoices",
       )
     }
 
@@ -642,6 +679,7 @@ class LocalDashboardRepository(
   )
 
   private data class FinancePart(
+    val schoolTypeRaw: String?,
     val years: List<LocalAcademicYearEntity>,
     val categories: List<LocalFinanceCategoryEntity>,
     val invoices: List<LocalStudentInvoiceEntity>,

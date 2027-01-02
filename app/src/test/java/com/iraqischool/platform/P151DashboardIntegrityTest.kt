@@ -419,9 +419,10 @@ class P151DashboardIntegrityTest {
     composeRule.onAllNodesWithText("تغطية تسجيل الحضور", substring = true).assertCountEquals(0)
     composeRule.onNodeWithText("مجاز 1 بالمقام", substring = true).assertIsDisplayed()
 
-    // Exam stepper uses exact Arabic enum labels, notes no semester split, and avoids false COMPLETED
+    // Exam stepper uses exact Arabic enum labels, shows live summary, and avoids false semester claim
     composeRule.onNodeWithTag("local_home_list").performScrollToNode(hasTestTag("dashboard_exams_progress_card"))
-    composeRule.onNodeWithText("دون تصنيف فصلي", substring = true).assertIsDisplayed()
+    composeRule.onNodeWithText("مسار اعتماد الامتحانات").assertIsDisplayed()
+    composeRule.onNodeWithText("معتمد ومقفل: 1 من أصل 3 امتحان نشط").assertIsDisplayed()
     composeRule.onNodeWithText("قيد المراجعة (0)").assertIsDisplayed()
     composeRule.onNodeWithText("معتمد ومقفل (1)").assertIsDisplayed()
     composeRule.onAllNodesWithText("الفصل", substring = true).assertCountEquals(0)

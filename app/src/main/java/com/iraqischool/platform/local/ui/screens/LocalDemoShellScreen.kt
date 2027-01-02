@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.iraqischool.platform.core.model.SchoolRole
 import com.iraqischool.platform.local.model.ModuleAction
 import com.iraqischool.platform.local.model.SchoolModule
+import com.iraqischool.platform.local.model.SchoolType
 import com.iraqischool.platform.local.ui.LocalFoundationUiState
 import com.iraqischool.platform.local.ui.LocalModuleRequest
 import com.iraqischool.platform.local.ui.LocalShellTabKey
@@ -55,6 +59,7 @@ import com.iraqischool.platform.local.ui.PrimaryNavTarget
 import com.iraqischool.platform.local.ui.RoleWorkspaceConfig
 import com.iraqischool.platform.local.ui.SystemWorkspaceSection
 import com.iraqischool.platform.ui.components.AppIcons
+import com.iraqischool.platform.ui.components.LocalModeDisclosureText
 import com.iraqischool.platform.ui.components.PlatformTopBar
 import com.iraqischool.platform.ui.components.StandardBottomSheetFrame
 import com.iraqischool.platform.ui.components.StandardLoadingState
@@ -83,7 +88,21 @@ fun LocalDemoShellScreen(
   onSelectTabKey: ((LocalShellTabKey) -> Unit)? = null,
   calmMode: Boolean = false,
   onToggleCalmMode: (Boolean) -> Unit = {},
+  onConfirmSchoolType: ((SchoolType) -> Unit)? = null,
 ) {
+  val effectiveDisclosure = LocalModeDisclosureText.current ?: state.demoDisclaimerAr
+  CompositionLocalProvider(LocalModeDisclosureText provides effectiveDisclosure) {
+    if (state.needsSchoolTypeSetup && onConfirmSchoolType != null) {
+      SchoolTypeSetupScreen(
+        schoolName = state.school?.name.orEmpty(),
+        isSaving = state.isSaving,
+        banner = state.banner,
+        onDismissBanner = onDismissBanner,
+        onConfirmSchoolType = onConfirmSchoolType,
+      )
+      return@CompositionLocalProvider
+    }
+
   val activeRole = state.activeSession.activeRole
   val workspaceSpec = remember(activeRole) { RoleWorkspaceConfig.specFor(activeRole) }
 
@@ -252,6 +271,16 @@ fun LocalDemoShellScreen(
         PlatformTopBar(
           title = workspaceSpec.topBarTitleAr,
           actions = {
+            IconButton(
+              onClick = { showRoleSwitcherSheet = true },
+              modifier = Modifier.testTag("top_bar_role_switcher_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.SwapHoriz,
+                contentDescription = "تبديل الدور المحلي (وضع العرض التجريبي)",
+                modifier = Modifier.size(AppComponentSizes.iconLg),
+              )
+            }
             Box {
               IconButton(
                 onClick = { overflowExpanded = true },
@@ -294,7 +323,14 @@ fun LocalDemoShellScreen(
                         is OverflowAction.OpenModule -> navigateToModuleRequest(action.request)
                         OverflowAction.OpenAllModules -> selectTab(LocalShellTabKey.MODULES)
                         is OverflowAction.OpenSystemSection -> {
-                          activeSystemSection = action.section
+                          activeSystemSection = if (
+                            action.section == SystemWorkspaceSection.AUDIT_LOG &&
+                            !com.iraqischool.platform.local.ui.audit.AuditAccessPolicy.canViewSchoolAuditLog(activeRole)
+                          ) {
+                            SystemWorkspaceSection.LOCAL_ROLES
+                          } else {
+                            action.section
+                          }
                           selectTab(LocalShellTabKey.SYSTEM)
                         }
                         OverflowAction.OpenAppearanceSheet -> showAppearanceSheet = true
@@ -392,16 +428,6 @@ fun LocalDemoShellScreen(
             .weight(1f)
             .fillMaxHeight(),
         ) {
-          PersistentDemoDisclaimerBanner(
-            disclaimerText = state.demoDisclaimerAr,
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(
-                horizontal = AppSpacing.screenHorizontal,
-                vertical = AppSpacing.xs + AppSpacing.xxs,
-              ),
-          )
-
           Box(
             modifier = Modifier
               .weight(1f)
@@ -423,6 +449,7 @@ fun LocalDemoShellScreen(
                   onOpenModuleRequest = onOpenModuleRequest,
                   onRetryDashboard = onRetryDashboard,
                   workspaceSubtitle = workspaceSpec.heroWorkspaceSubtitleAr,
+                  onSwitchRoleClick = { showRoleSwitcherSheet = true },
                 )
                 LocalShellTabKey.MODULES -> LocalModulesTab(
                   state = state,
@@ -455,6 +482,7 @@ fun LocalDemoShellScreen(
         }
       }
     }
+  }
   }
 }
 

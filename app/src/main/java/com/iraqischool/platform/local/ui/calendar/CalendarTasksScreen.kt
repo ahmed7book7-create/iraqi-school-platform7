@@ -20,15 +20,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -37,16 +39,18 @@ import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PendingActions
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -77,11 +81,9 @@ import com.iraqischool.platform.local.model.TaskFilterPreset
 import com.iraqischool.platform.local.model.TaskPriority
 import com.iraqischool.platform.local.model.TaskStatus
 import com.iraqischool.platform.local.security.CalendarTasksPermissionRules
-import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.model.RecurrenceRule
 import com.iraqischool.platform.local.ui.ConfirmDeleteDialog
 import com.iraqischool.platform.local.ui.DeleteWarningTone
-import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
 import com.iraqischool.platform.ui.arabicLabel
 import com.iraqischool.platform.ui.components.AppIcons
 import com.iraqischool.platform.ui.components.DomainSectionHeader
@@ -91,7 +93,10 @@ import com.iraqischool.platform.ui.components.PlatformTopBar
 import com.iraqischool.platform.ui.components.ProgressRing
 import com.iraqischool.platform.ui.components.RoleBadgePill
 import com.iraqischool.platform.ui.components.SecurityNoticeCard
+import com.iraqischool.platform.ui.components.StandardBottomSheetFrame
+import com.iraqischool.platform.ui.components.StandardFilterChip
 import com.iraqischool.platform.ui.components.StandardLoadingState
+import com.iraqischool.platform.ui.components.StandardSearchField
 import com.iraqischool.platform.ui.components.TactileCard
 import com.iraqischool.platform.ui.theme.AppBorderWidth
 import com.iraqischool.platform.ui.theme.AppComponentSizes
@@ -100,7 +105,7 @@ import com.iraqischool.platform.ui.theme.AppSpacing
 import com.iraqischool.platform.ui.theme.IraqiThemeTokens
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun CalendarTasksScreen(
   state: CalendarTasksUiState,
@@ -116,6 +121,8 @@ fun CalendarTasksScreen(
   var pendingDeleteTask by remember { mutableStateOf<SchoolTaskModel?>(null) }
   var deleteErrorAr by remember { mutableStateOf<String?>(null) }
   var dialogErrorAr by remember { mutableStateOf<String?>(null) }
+  var showEventFiltersSheet by remember { mutableStateOf(false) }
+  var showTaskPrioritySheet by remember { mutableStateOf(false) }
 
   val domain = IraqiThemeTokens.domainColors.dailyFollowup
 
@@ -124,6 +131,177 @@ fun CalendarTasksScreen(
   }
   val canCreateTask = remember(state.activeRole, state.staffProfiles) {
     state.staffProfiles.any { CalendarTasksPermissionRules.canAssignTaskTo(state.activeRole, it.role) }
+  }
+
+  val activeEventFilterCount =
+    (if (state.selectedEventStatus != CalendarEventStatus.ACTIVE) 1 else 0) +
+      (if (state.selectedEventType != null) 1 else 0)
+
+  if (showEventFiltersSheet) {
+    StandardBottomSheetFrame(
+      title = "تصفية الأحداث",
+      subtitle = "حدّد حالة الأحداث أو نوعها لتضييق عناصر التقويم المعروضة.",
+      onDismissRequest = { showEventFiltersSheet = false },
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .weight(1f, fill = false)
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+          Text(
+            text = "حالة الحدث",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+          ) {
+            StandardFilterChip(
+              label = "نشطة",
+              selected = state.selectedEventStatus == CalendarEventStatus.ACTIVE,
+              onClick = { viewModel.selectEventStatus(CalendarEventStatus.ACTIVE) },
+              modifier = Modifier.testTag("calendar_event_status_active"),
+            )
+            StandardFilterChip(
+              label = "مؤرشفة",
+              selected = state.selectedEventStatus == CalendarEventStatus.ARCHIVED,
+              onClick = { viewModel.selectEventStatus(CalendarEventStatus.ARCHIVED) },
+              modifier = Modifier.testTag("calendar_event_status_archived"),
+            )
+            StandardFilterChip(
+              label = "الكل",
+              selected = state.selectedEventStatus == null,
+              onClick = { viewModel.selectEventStatus(null) },
+              modifier = Modifier.testTag("calendar_event_status_all"),
+            )
+          }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+          Text(
+            text = "نوع الحدث",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+          ) {
+            StandardFilterChip(
+              label = "كل الأنواع",
+              selected = state.selectedEventType == null,
+              onClick = { viewModel.selectEventType(null) },
+              modifier = Modifier.testTag("calendar_event_type_all"),
+            )
+            CalendarEventType.entries.forEach { t ->
+              StandardFilterChip(
+                label = t.labelAr,
+                selected = state.selectedEventType == t,
+                onClick = { viewModel.selectEventType(t) },
+                modifier = Modifier.testTag("calendar_event_type_${t.name}"),
+              )
+            }
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        OutlinedButton(
+          onClick = {
+            viewModel.selectEventStatus(CalendarEventStatus.ACTIVE)
+            viewModel.selectEventType(null)
+          },
+          enabled = activeEventFilterCount > 0,
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = AppComponentSizes.minTouchTarget)
+            .testTag("calendar_event_sheet_reset_button"),
+        ) {
+          Text("مسح الكل")
+        }
+        Button(
+          onClick = { showEventFiltersSheet = false },
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = AppComponentSizes.minTouchTarget)
+            .testTag("calendar_event_sheet_apply_button"),
+        ) {
+          Text("عرض النتائج (${state.visibleCalendarItems.size})")
+        }
+      }
+    }
+  }
+
+  if (showTaskPrioritySheet) {
+    StandardBottomSheetFrame(
+      title = "تصفية أولوية المهام",
+      subtitle = "اختر أولوية واحدة أو اعرض جميع الأولويات.",
+      onDismissRequest = { showTaskPrioritySheet = false },
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .weight(1f, fill = false)
+          .verticalScroll(rememberScrollState()),
+      ) {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+          verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+        ) {
+          StandardFilterChip(
+            label = "كل الأولويات",
+            selected = state.selectedTaskPriority == null,
+            onClick = { viewModel.selectTaskPriority(null) },
+            modifier = Modifier.testTag("task_priority_chip_all"),
+          )
+          TaskPriority.entries.forEach { p ->
+            StandardFilterChip(
+              label = p.labelAr,
+              selected = state.selectedTaskPriority == p,
+              leadingIcon = Icons.Outlined.Flag,
+              onClick = { viewModel.selectTaskPriority(p) },
+              modifier = Modifier.testTag("task_priority_chip_${p.name}"),
+            )
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        OutlinedButton(
+          onClick = { viewModel.selectTaskPriority(null) },
+          enabled = state.selectedTaskPriority != null,
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = AppComponentSizes.minTouchTarget)
+            .testTag("task_priority_sheet_reset_button"),
+        ) {
+          Text("مسح الكل")
+        }
+        Button(
+          onClick = { showTaskPrioritySheet = false },
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = AppComponentSizes.minTouchTarget)
+            .testTag("task_priority_sheet_apply_button"),
+        ) {
+          Text("عرض النتائج (${state.filteredTasks.size})")
+        }
+      }
+    }
   }
 
   Scaffold(
@@ -182,7 +360,6 @@ fun CalendarTasksScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.itemGap),
           ) {
-            item { PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR) }
             item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
 
             if (state.deniedMessageAr != null) {
@@ -220,68 +397,104 @@ fun CalendarTasksScreen(
                   CalendarViewMode.DAY -> Unit
                 }
                 item {
-                  OutlinedTextField(
-                    value = state.eventSearchQuery,
-                    onValueChange = viewModel::updateEventSearch,
-                    label = { Text("بحث في الأحداث والامتحانات") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                    trailingIcon = if (state.eventSearchQuery.isNotBlank()) {
-                      {
-                        IconButton(onClick = { viewModel.updateEventSearch("") }) {
-                          Icon(Icons.Outlined.Clear, contentDescription = "مسح البحث")
-                        }
-                      }
-                    } else {
-                      null
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(AppRadii.input),
-                    modifier = Modifier.fillMaxWidth().testTag("calendar_search_input"),
-                  )
-                }
-                item {
-                  FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
                   ) {
-                    FilterChip(
-                      selected = state.selectedEventStatus == CalendarEventStatus.ACTIVE,
-                      onClick = { viewModel.selectEventStatus(CalendarEventStatus.ACTIVE) },
-                      label = { Text("نشطة") },
-                      modifier = Modifier.heightIn(min = AppComponentSizes.minTouchTarget),
+                    StandardSearchField(
+                      query = state.eventSearchQuery,
+                      onQueryChange = viewModel::updateEventSearch,
+                      placeholder = "بحث في الأحداث والامتحانات…",
+                      testTagPrefix = "calendar_search",
+                      modifier = Modifier.weight(1f),
                     )
-                    FilterChip(
-                      selected = state.selectedEventStatus == CalendarEventStatus.ARCHIVED,
-                      onClick = { viewModel.selectEventStatus(CalendarEventStatus.ARCHIVED) },
-                      label = { Text("مؤرشفة") },
-                      modifier = Modifier.heightIn(min = AppComponentSizes.minTouchTarget),
-                    )
-                    FilterChip(
-                      selected = state.selectedEventStatus == null,
-                      onClick = { viewModel.selectEventStatus(null) },
-                      label = { Text("الكل") },
-                      modifier = Modifier.heightIn(min = AppComponentSizes.minTouchTarget),
+                    StandardFilterChip(
+                      label = "تصفية",
+                      selected = activeEventFilterCount > 0,
+                      onClick = { showEventFiltersSheet = true },
+                      leadingIcon = AppIcons.filter,
+                      countText = if (activeEventFilterCount > 0) "$activeEventFilterCount" else null,
+                      modifier = Modifier.testTag("calendar_open_event_filters_button"),
                     )
                   }
                 }
-                item {
-                  FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
-                  ) {
-                    FilterChip(
-                      selected = state.selectedEventType == null,
-                      onClick = { viewModel.selectEventType(null) },
-                      label = { Text("كل الأنواع") },
-                      modifier = Modifier.heightIn(min = AppComponentSizes.minTouchTarget),
-                    )
-                    CalendarEventType.entries.forEach { t ->
-                      FilterChip(
-                        selected = state.selectedEventType == t,
-                        onClick = { viewModel.selectEventType(t) },
-                        label = { Text(t.labelAr) },
-                        modifier = Modifier.heightIn(min = AppComponentSizes.minTouchTarget),
-                      )
+                if (activeEventFilterCount > 0) {
+                  item {
+                    LazyRow(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      if (state.selectedEventStatus != CalendarEventStatus.ACTIVE) {
+                        val statusLabel = when (state.selectedEventStatus) {
+                          CalendarEventStatus.ARCHIVED -> "مؤرشفة"
+                          CalendarEventStatus.ACTIVE -> "نشطة"
+                          null -> "الكل"
+                        }
+                        item(key = "evt_active_status") {
+                          FilterChip(
+                            selected = true,
+                            onClick = { viewModel.selectEventStatus(CalendarEventStatus.ACTIVE) },
+                            label = { Text("الحالة: $statusLabel") },
+                            trailingIcon = {
+                              Icon(
+                                imageVector = AppIcons.close,
+                                contentDescription = "إزالة تصفية الحالة",
+                                modifier = Modifier.size(AppComponentSizes.iconSm),
+                              )
+                            },
+                            shape = RoundedCornerShape(AppRadii.small),
+                            colors = FilterChipDefaults.filterChipColors(
+                              selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                              selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                              selectedTrailingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            modifier = Modifier
+                              .heightIn(min = AppComponentSizes.chipMinHeight)
+                              .testTag("calendar_active_status_chip"),
+                          )
+                        }
+                      }
+                      if (state.selectedEventType != null) {
+                        val activeType = state.selectedEventType
+                        item(key = "evt_active_type") {
+                          FilterChip(
+                            selected = true,
+                            onClick = { viewModel.selectEventType(null) },
+                            label = { Text("النوع: ${activeType.labelAr}") },
+                            trailingIcon = {
+                              Icon(
+                                imageVector = AppIcons.close,
+                                contentDescription = "إزالة تصفية النوع",
+                                modifier = Modifier.size(AppComponentSizes.iconSm),
+                              )
+                            },
+                            shape = RoundedCornerShape(AppRadii.small),
+                            colors = FilterChipDefaults.filterChipColors(
+                              selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                              selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                              selectedTrailingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            modifier = Modifier
+                              .heightIn(min = AppComponentSizes.chipMinHeight)
+                              .testTag("calendar_active_type_chip"),
+                          )
+                        }
+                      }
+                      item(key = "evt_reset_filters") {
+                        TextButton(
+                          onClick = {
+                            viewModel.selectEventStatus(CalendarEventStatus.ACTIVE)
+                            viewModel.selectEventType(null)
+                          },
+                          modifier = Modifier
+                            .heightIn(min = AppComponentSizes.minTouchTarget)
+                            .testTag("calendar_reset_event_filters_button"),
+                        ) {
+                          Text("مسح الفلاتر")
+                        }
+                      }
                     }
                   }
                 }
@@ -351,31 +564,22 @@ fun CalendarTasksScreen(
               CalendarTasksTab.TASKS -> {
                 item { TaskStatsCard(state) }
                 item {
-                  OutlinedTextField(
-                    value = state.taskSearchQuery,
-                    onValueChange = viewModel::updateTaskSearch,
-                    label = { Text("بحث في المهام أو المسؤول") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                    trailingIcon = if (state.taskSearchQuery.isNotBlank()) {
-                      {
-                        IconButton(onClick = { viewModel.updateTaskSearch("") }) {
-                          Icon(Icons.Outlined.Clear, contentDescription = "مسح البحث")
-                        }
-                      }
-                    } else {
-                      null
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(AppRadii.input),
-                    modifier = Modifier.fillMaxWidth().testTag("task_search_input"),
+                  StandardSearchField(
+                    query = state.taskSearchQuery,
+                    onQueryChange = viewModel::updateTaskSearch,
+                    placeholder = "بحث في المهام أو المسؤول…",
+                    testTagPrefix = "task_search",
                   )
                 }
                 item {
-                  FlowRow(
+                  val hasTaskChipFilters =
+                    state.taskFilterPreset != TaskFilterPreset.ALL || state.selectedTaskPriority != null
+                  LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
                   ) {
-                    TaskFilterPreset.entries.forEach { preset ->
+                    items(TaskFilterPreset.entries, key = { it.name }) { preset ->
                       val presetIcon = when (preset) {
                         TaskFilterPreset.ALL -> Icons.Outlined.TaskAlt
                         TaskFilterPreset.OVERDUE -> Icons.Outlined.WarningAmber
@@ -383,49 +587,38 @@ fun CalendarTasksScreen(
                         TaskFilterPreset.COMPLETED -> Icons.Outlined.CheckCircle
                         TaskFilterPreset.CANCELLED -> Icons.Outlined.Block
                       }
-                      FilterChip(
+                      StandardFilterChip(
+                        label = preset.labelAr,
                         selected = state.taskFilterPreset == preset,
+                        leadingIcon = presetIcon,
                         onClick = { viewModel.selectTaskPreset(preset) },
-                        leadingIcon = {
-                          Icon(
-                            imageVector = presetIcon,
-                            contentDescription = null,
-                            modifier = Modifier.size(AppComponentSizes.iconSm),
-                          )
-                        },
-                        label = { Text(preset.labelAr) },
-                        modifier = Modifier
-                          .heightIn(min = AppComponentSizes.minTouchTarget)
-                          .testTag("task_filter_${preset.name.lowercase(Locale.ROOT)}"),
+                        modifier = Modifier.testTag("task_filter_${preset.name.lowercase(Locale.ROOT)}"),
                       )
                     }
-                  }
-                }
-                item {
-                  FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
-                  ) {
-                    FilterChip(
-                      selected = state.selectedTaskPriority == null,
-                      onClick = { viewModel.selectTaskPriority(null) },
-                      label = { Text("كل الأولويات") },
-                      modifier = Modifier.heightIn(min = AppComponentSizes.minTouchTarget),
-                    )
-                    TaskPriority.entries.forEach { p ->
-                      FilterChip(
-                        selected = state.selectedTaskPriority == p,
-                        onClick = { viewModel.selectTaskPriority(p) },
-                        leadingIcon = {
-                          Icon(
-                            imageVector = Icons.Outlined.Flag,
-                            contentDescription = null,
-                            modifier = Modifier.size(AppComponentSizes.iconSm),
-                          )
-                        },
-                        label = { Text(p.labelAr) },
-                        modifier = Modifier.heightIn(min = AppComponentSizes.minTouchTarget),
+                    item(key = "task_priority_trigger") {
+                      StandardFilterChip(
+                        label = state.selectedTaskPriority?.let { "الأولوية: ${it.labelAr}" } ?: "الأولوية",
+                        selected = state.selectedTaskPriority != null,
+                        leadingIcon = Icons.Outlined.Flag,
+                        countText = if (state.selectedTaskPriority != null) "1" else null,
+                        onClick = { showTaskPrioritySheet = true },
+                        modifier = Modifier.testTag("task_open_priority_filters_button"),
                       )
+                    }
+                    if (hasTaskChipFilters) {
+                      item(key = "task_reset_filters") {
+                        TextButton(
+                          onClick = {
+                            viewModel.selectTaskPreset(TaskFilterPreset.ALL)
+                            viewModel.selectTaskPriority(null)
+                          },
+                          modifier = Modifier
+                            .heightIn(min = AppComponentSizes.minTouchTarget)
+                            .testTag("task_reset_filters_button"),
+                        ) {
+                          Text("مسح الفلاتر")
+                        }
+                      }
                     }
                   }
                 }
@@ -437,7 +630,7 @@ fun CalendarTasksScreen(
                     } else {
                       "المهام المتاحة لدورك"
                     },
-                    subtitle = "نطاق المدرسة الكامل وفق صلاحيات الدور الحالي (ليست مهاماً شخصية فقط)",
+                    subtitle = "تشمل مهام المدرسة المتاحة وفق صلاحيات دورك الحالي.",
                     icon = Icons.Outlined.TaskAlt,
                     domainPalette = domain,
                     trailingCountLabel = "${tasks.size} مهمة",

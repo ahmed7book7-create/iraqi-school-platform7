@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.iraqischool.platform.local.model.ExamModel
 import com.iraqischool.platform.local.model.GradeWorkflowStatus
+import com.iraqischool.platform.local.model.academicprofile.AcademicTerm
 import com.iraqischool.platform.ui.components.JourneyStep
 import com.iraqischool.platform.ui.components.JourneyStepStatus
 import com.iraqischool.platform.ui.components.JourneyStepper
@@ -325,8 +326,9 @@ internal fun ExamListRowCard(
           )
           ExamStatusBadge(exam.workflowStatus)
         }
+        val termSuffix = if (exam.academicTerm != AcademicTerm.UNSPECIFIED) " • ${exam.academicTerm.labelAr}" else ""
         Text(
-          text = "${exam.subjectNameAr} • ${exam.sectionDisplayLabel} • ${exam.examType.labelAr}",
+          text = "${exam.subjectNameAr} • ${exam.sectionDisplayLabel} • ${exam.examType.labelAr}$termSuffix",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -469,8 +471,9 @@ internal fun ExamDetailHeaderCard(
           fontWeight = FontWeight.Bold,
           color = MaterialTheme.colorScheme.onSurface,
         )
+        val termSuffix = if (exam.academicTerm != AcademicTerm.UNSPECIFIED) " • ${exam.academicTerm.labelAr}" else ""
         Text(
-          text = "${exam.sectionDisplayLabel} • ${exam.examDateIso}",
+          text = "${exam.sectionDisplayLabel} • ${exam.examDateIso}$termSuffix",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -7,6 +7,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
@@ -14,6 +16,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -487,20 +490,36 @@ class Phase3StabilizationTest {
         }
       }
       composeRule.waitForIdle()
-      composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("open_student_profile_STD-360"))
+      composeRule.onNode(
+        hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange),
+      ).performScrollToNode(hasTestTag("open_student_profile_STD-360"))
 
-      val nodesToCheck = listOf(
+      val cardNodesToCheck = listOf(
         composeRule.onNodeWithTag("open_student_profile_STD-360").fetchSemanticsNode(),
+        composeRule.onNodeWithTag("student_actions_menu_STD-360").fetchSemanticsNode(),
+      )
+      cardNodesToCheck.forEach { node ->
+        assertTrue("Expected left >= 0, got ${node.boundsInRoot.left}", node.boundsInRoot.left >= -1f)
+        assertTrue("Expected right <= $maxWidthPx, got ${node.boundsInRoot.right}", node.boundsInRoot.right <= maxWidthPx + 1f)
+        assertTrue(
+          "Expected touch target height >= $minTouchPx, got ${node.touchBoundsInRoot.height}",
+          node.touchBoundsInRoot.height >= minTouchPx - 1f,
+        )
+      }
+
+      composeRule.onNodeWithTag("student_actions_menu_STD-360").performClick()
+      composeRule.waitForIdle()
+      val menuNodesToCheck = listOf(
         composeRule.onNodeWithText("نقل شعبة", substring = true).fetchSemanticsNode(),
         composeRule.onNodeWithContentDescription("تعديل ${sampleStudent.fullName}").fetchSemanticsNode(),
         composeRule.onNodeWithContentDescription("أرشفة ${sampleStudent.fullName}").fetchSemanticsNode(),
         composeRule.onNodeWithTag("delete_student_STD-360").fetchSemanticsNode(),
       )
-      nodesToCheck.forEach { node ->
-        assertTrue("Expected left >= 0, got ${node.boundsInRoot.left}", node.boundsInRoot.left >= -1f)
-        assertTrue("Expected right <= $maxWidthPx, got ${node.boundsInRoot.right}", node.boundsInRoot.right <= maxWidthPx + 1f)
+      menuNodesToCheck.forEach { node ->
+        assertTrue("Expected menu item left >= 0, got ${node.boundsInRoot.left}", node.boundsInRoot.left >= -1f)
+        assertTrue("Expected menu item right <= $maxWidthPx, got ${node.boundsInRoot.right}", node.boundsInRoot.right <= maxWidthPx + 1f)
         assertTrue(
-          "Expected touch target height >= $minTouchPx, got ${node.touchBoundsInRoot.height}",
+          "Expected menu item touch target height >= $minTouchPx, got ${node.touchBoundsInRoot.height}",
           node.touchBoundsInRoot.height >= minTouchPx - 1f,
         )
       }

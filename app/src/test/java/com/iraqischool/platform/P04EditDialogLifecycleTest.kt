@@ -435,7 +435,7 @@ class P04EditDialogLifecycleTest {
             sections = listOf(sampleSection("sec-1", "أ")),
             subjects = listOf(SubjectModel("subj-1", "sch-1", "رياضيات", "MTH", 4, false)),
             onDismiss = {},
-            onSave = { _, _, _, _, _, _, _ -> examSaved++ },
+            onSave = { _, _, _, _, _, _, _, _ -> examSaved++ },
           )
           3 -> RecordGradeDialog(
             exam = sampleExam("ex-1"),

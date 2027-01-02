@@ -37,6 +37,14 @@ class P26DemoSeeder(
     val vicePrincipal = profileFor(SchoolRole.VICE_PRINCIPAL)
     val adminStaff = profileFor(SchoolRole.ADMIN_STAFF)
     val now = nowEpochMsProvider()
+    val today = DemoSeedDates.todayIso(now)
+
+    val incomingDateIso = DemoSeedDates.offset(today, -8)
+    val outgoingDateIso = DemoSeedDates.offset(today, -3)
+    val archivedDateIso = DemoSeedDates.offset(today, -21)
+    val incomingYm = incomingDateIso.take(7).replace('-', '/')
+    val outgoingYm = outgoingDateIso.take(7).replace('-', '/')
+    val archivedYm = archivedDateIso.take(7).replace('-', '/')
 
     val docs = listOf(
       LocalOfficeDocumentEntity(
@@ -44,8 +52,8 @@ class P26DemoSeeder(
         referenceNumber = "IN-2026-001", documentType = OfficeDocumentType.INCOMING.name,
         subject = "توجيه المديرية حول تحديث قوائم الدوام والامتحانات",
         body = "وارد رسمي من قسم الإشراف التربوي يطلب تدقيق قوائم الحضور وجداول امتحانات نصف السنة وإرسال نسخة مصادق عليها.",
-        counterparty = "مديرية تربية الكرخ الأولى",
-        documentDateIso = "2026-12-10", dueDateIso = "2026-12-18",
+        counterparty = "مديرية تربية الكرخ الثانية",
+        documentDateIso = incomingDateIso, dueDateIso = DemoSeedDates.offset(today, -2),
         priority = OfficePriority.HIGH.name, status = OfficeDocumentStatus.IN_REVIEW.name,
         assignedProfileId = vicePrincipal.id, isConfidential = false, isArchived = false,
         isDemoData = true, createdByProfileId = adminStaff.id, createdByRole = adminStaff.roleName,
@@ -58,7 +66,7 @@ class P26DemoSeeder(
         subject = "تعميم داخلي: ضوابط تسليم أسئلة الامتحانات النهائية",
         body = "يُرجى من جميع السادة المعلمين تسليم نماذج الأسئلة مع الإجابة النموذجية إلى معاون المدير قبل موعد الامتحان بأسبوع.",
         counterparty = "كافة الكادر التدريسي",
-        documentDateIso = "2026-12-14", dueDateIso = "2026-12-27",
+        documentDateIso = DemoSeedDates.offset(today, -5), dueDateIso = DemoSeedDates.offset(today, 6),
         priority = OfficePriority.NORMAL.name, status = OfficeDocumentStatus.APPROVED.name,
         assignedProfileId = vicePrincipal.id, isConfidential = false, isArchived = false,
         isDemoData = true, createdByProfileId = principal.id, createdByRole = principal.roleName,
@@ -71,7 +79,7 @@ class P26DemoSeeder(
         subject = "تأييد استمرارية دوام وتحديث بيانات الكادر",
         body = "كتاب صادر إلى المديرية يتضمن قائمة الملاكات التربوية الفاعلة للعام الدراسي الحالي.",
         counterparty = "قسم الموارد البشرية — المديرية العامة",
-        documentDateIso = "2026-12-16", dueDateIso = null,
+        documentDateIso = outgoingDateIso, dueDateIso = null,
         priority = OfficePriority.NORMAL.name, status = OfficeDocumentStatus.DISPATCHED.name,
         assignedProfileId = adminStaff.id, isConfidential = false, isArchived = false,
         isDemoData = true, createdByProfileId = adminStaff.id, createdByRole = adminStaff.roleName,
@@ -84,12 +92,38 @@ class P26DemoSeeder(
         subject = "قرار إداري سري: تشكيل لجنة التدقيق الداخلي",
         body = "قرار إداري مقتصر على الإدارة العليا لتسمية أعضاء لجنة مراجعة السجلات السنوية والوثائق الحساسة.",
         counterparty = "الإدارة العليا للمدرسة",
-        documentDateIso = "2026-12-19", dueDateIso = null,
+        documentDateIso = DemoSeedDates.offset(today, -1), dueDateIso = null,
         priority = OfficePriority.URGENT.name, status = OfficeDocumentStatus.APPROVED.name,
         assignedProfileId = principal.id, isConfidential = true, isArchived = false,
         isDemoData = true, createdByProfileId = principal.id, createdByRole = principal.roleName,
         approvedByProfileId = principal.id, approvedByRole = principal.roleName, approvedAtEpochMs = now - 80_000,
         createdAtEpochMs = now - 90_000, updatedAtEpochMs = now - 80_000,
+      ),
+      LocalOfficeDocumentEntity(
+        id = "doc_demo_mem_01", schoolId = schoolId, academicYearId = yearId,
+        referenceNumber = "MEM-2026-001", documentType = OfficeDocumentType.MEMO.name,
+        subject = "مذكرة داخلية: مقترح تنظيم جدول المراجعة المسائية (مسودة تجريبية)",
+        body = "مسودة مقترح لتوزيع ساعات المراجعة للطلبة المتعثرين في الرياضيات واللغة العربية قبل امتحانات نصف السنة، قيد المراجعة الأولية قبل الرفع للمدير.",
+        counterparty = "معاون المدير لشؤون الطلبة",
+        documentDateIso = DemoSeedDates.offset(today, -1), dueDateIso = DemoSeedDates.offset(today, 4),
+        priority = OfficePriority.LOW.name, status = OfficeDocumentStatus.DRAFT.name,
+        assignedProfileId = vicePrincipal.id, isConfidential = false, isArchived = false,
+        isDemoData = true, createdByProfileId = adminStaff.id, createdByRole = adminStaff.roleName,
+        approvedByProfileId = null, approvedByRole = null, approvedAtEpochMs = null,
+        createdAtEpochMs = now - 60_000, updatedAtEpochMs = now - 60_000,
+      ),
+      LocalOfficeDocumentEntity(
+        id = "doc_demo_out_02", schoolId = schoolId, academicYearId = yearId,
+        referenceNumber = "OUT-2026-002", documentType = OfficeDocumentType.OUTGOING.name,
+        subject = "كتاب صادر مؤرشف: إحصائية استلام الكتب المدرسية (تجريبي)",
+        body = "كتاب رسمي أُرسل سابقاً إلى قسم التجهيزات التربوية وتم إغلاقه وأرشفته بعد توثيق محضر الاستلام الكامل.",
+        counterparty = "قسم التجهيزات التربوية — المديرية العامة",
+        documentDateIso = archivedDateIso, dueDateIso = null,
+        priority = OfficePriority.NORMAL.name, status = OfficeDocumentStatus.ARCHIVED.name,
+        assignedProfileId = adminStaff.id, isConfidential = false, isArchived = true,
+        isDemoData = true, createdByProfileId = adminStaff.id, createdByRole = adminStaff.roleName,
+        approvedByProfileId = principal.id, approvedByRole = principal.roleName, approvedAtEpochMs = now - 420_000,
+        createdAtEpochMs = now - 500_000, updatedAtEpochMs = now - 320_000,
       ),
     )
 
@@ -97,16 +131,23 @@ class P26DemoSeeder(
       LocalOfficeAttachmentEntity(
         id = "att_demo_01", schoolId = schoolId, documentId = "doc_demo_in_01",
         fileName = "directive_exams_2026.pdf", mimeLabel = "PDF",
-        storageRefNote = "أرشيف محلي وصفي — المجلد الوارد 2026/12",
+        storageRefNote = "أرشيف محلي وصفي — المجلد الوارد $incomingYm",
         sizeKb = 420, addedByProfileId = adminStaff.id, addedByRole = adminStaff.roleName,
         isDemoData = true, createdAtEpochMs = now - 280_000,
       ),
       LocalOfficeAttachmentEntity(
         id = "att_demo_02", schoolId = schoolId, documentId = "doc_demo_out_01",
         fileName = "staff_list_signed_2026.pdf", mimeLabel = "PDF",
-        storageRefNote = "أرشيف محلي وصفي — الصادر الرسمي 2026/12",
+        storageRefNote = "أرشيف محلي وصفي — الصادر الرسمي $outgoingYm",
         sizeKb = 310, addedByProfileId = adminStaff.id, addedByRole = adminStaff.roleName,
         isDemoData = true, createdAtEpochMs = now - 140_000,
+      ),
+      LocalOfficeAttachmentEntity(
+        id = "att_demo_03", schoolId = schoolId, documentId = "doc_demo_out_02",
+        fileName = "textbooks_receipt_2026.pdf", mimeLabel = "PDF",
+        storageRefNote = "أرشيف محلي وصفي — الصادر المؤرشف $archivedYm",
+        sizeKb = 285, addedByProfileId = adminStaff.id, addedByRole = adminStaff.roleName,
+        isDemoData = true, createdAtEpochMs = now - 460_000,
       ),
     )
 
@@ -129,12 +170,72 @@ class P26DemoSeeder(
         noteAr = "تم توقيع وإصدار الكتاب الرسمي وإرفاق قائمة الكادر.",
         actorProfileId = adminStaff.id, actorRole = adminStaff.roleName, createdAtEpochMs = now - 120_000,
       ),
+      LocalOfficeWorkflowLogEntity(
+        id = "owl_demo_04", schoolId = schoolId, documentId = "doc_demo_dec_01",
+        actionType = OfficeWorkflowAction.CREATED.name, fromStatus = null, toStatus = OfficeDocumentStatus.DRAFT.name,
+        noteAr = "إعداد مسودة القرار الإداري السري لتشكيل لجنة التدقيق الداخلي.",
+        actorProfileId = principal.id, actorRole = principal.roleName, createdAtEpochMs = now - 90_000,
+      ),
+      LocalOfficeWorkflowLogEntity(
+        id = "owl_demo_05", schoolId = schoolId, documentId = "doc_demo_dec_01",
+        actionType = OfficeWorkflowAction.APPROVED.name, fromStatus = OfficeDocumentStatus.IN_REVIEW.name, toStatus = OfficeDocumentStatus.APPROVED.name,
+        noteAr = "اعتماد القرار الإداري السري وقصر الاطلاع عليه بالإدارة العليا.",
+        actorProfileId = principal.id, actorRole = principal.roleName, createdAtEpochMs = now - 80_000,
+      ),
+      LocalOfficeWorkflowLogEntity(
+        id = "owl_demo_06", schoolId = schoolId, documentId = "doc_demo_mem_01",
+        actionType = OfficeWorkflowAction.CREATED.name, fromStatus = null, toStatus = OfficeDocumentStatus.DRAFT.name,
+        noteAr = "إنشاء مذكرة داخلية بصفة مسودة أولية قبل الرفع للمدير.",
+        actorProfileId = adminStaff.id, actorRole = adminStaff.roleName, createdAtEpochMs = now - 60_000,
+      ),
+      LocalOfficeWorkflowLogEntity(
+        id = "owl_demo_07", schoolId = schoolId, documentId = "doc_demo_out_02",
+        actionType = OfficeWorkflowAction.CREATED.name, fromStatus = null, toStatus = OfficeDocumentStatus.DRAFT.name,
+        noteAr = "إعداد مسودة كتاب إحصائية استلام الكتب المدرسية.",
+        actorProfileId = adminStaff.id, actorRole = adminStaff.roleName, createdAtEpochMs = now - 500_000,
+      ),
+      LocalOfficeWorkflowLogEntity(
+        id = "owl_demo_08", schoolId = schoolId, documentId = "doc_demo_out_02",
+        actionType = OfficeWorkflowAction.APPROVED.name, fromStatus = OfficeDocumentStatus.IN_REVIEW.name, toStatus = OfficeDocumentStatus.APPROVED.name,
+        noteAr = "اعتماد الكتاب الصادر من مدير المدرسة.",
+        actorProfileId = principal.id, actorRole = principal.roleName, createdAtEpochMs = now - 420_000,
+      ),
+      LocalOfficeWorkflowLogEntity(
+        id = "owl_demo_09", schoolId = schoolId, documentId = "doc_demo_out_02",
+        actionType = OfficeWorkflowAction.DISPATCHED.name, fromStatus = OfficeDocumentStatus.APPROVED.name, toStatus = OfficeDocumentStatus.DISPATCHED.name,
+        noteAr = "إصدار الكتاب إلى قسم التجهيزات التربوية.",
+        actorProfileId = adminStaff.id, actorRole = adminStaff.roleName, createdAtEpochMs = now - 380_000,
+      ),
+      LocalOfficeWorkflowLogEntity(
+        id = "owl_demo_10", schoolId = schoolId, documentId = "doc_demo_out_02",
+        actionType = OfficeWorkflowAction.CLOSED.name, fromStatus = OfficeDocumentStatus.DISPATCHED.name, toStatus = OfficeDocumentStatus.CLOSED.name,
+        noteAr = "إغلاق المعاملة بعد توثيق محضر الاستلام.",
+        actorProfileId = principal.id, actorRole = principal.roleName, createdAtEpochMs = now - 350_000,
+      ),
+      LocalOfficeWorkflowLogEntity(
+        id = "owl_demo_11", schoolId = schoolId, documentId = "doc_demo_out_02",
+        actionType = OfficeWorkflowAction.ARCHIVED.name, fromStatus = OfficeDocumentStatus.CLOSED.name, toStatus = OfficeDocumentStatus.ARCHIVED.name,
+        noteAr = "أرشفة المعاملة في السجل المحلي للرجوع إليها عند الحاجة.",
+        actorProfileId = principal.id, actorRole = principal.roleName, createdAtEpochMs = now - 320_000,
+      ),
+      LocalOfficeWorkflowLogEntity(
+        id = "owl_demo_12", schoolId = schoolId, documentId = "doc_demo_in_01",
+        actionType = OfficeWorkflowAction.ATTACHMENT_ADDED.name, fromStatus = OfficeDocumentStatus.IN_REVIEW.name, toStatus = OfficeDocumentStatus.IN_REVIEW.name,
+        noteAr = "إضافة مرفق وصفي: directive_exams_2026.pdf (420 KB).",
+        actorProfileId = adminStaff.id, actorRole = adminStaff.roleName, createdAtEpochMs = now - 280_000,
+      ),
+      LocalOfficeWorkflowLogEntity(
+        id = "owl_demo_13", schoolId = schoolId, documentId = "doc_demo_out_01",
+        actionType = OfficeWorkflowAction.ATTACHMENT_ADDED.name, fromStatus = OfficeDocumentStatus.APPROVED.name, toStatus = OfficeDocumentStatus.APPROVED.name,
+        noteAr = "إضافة مرفق وصفي: staff_list_signed_2026.pdf (310 KB).",
+        actorProfileId = adminStaff.id, actorRole = adminStaff.roleName, createdAtEpochMs = now - 140_000,
+      ),
     )
 
     val seedMeta = LocalSeedMetadataEntity(
       seedKey = SEED_KEY_P26_V1,
       schoolId = schoolId,
-      seedRevision = 1,
+      seedRevision = SEED_REVISION,
       seededAtEpochMs = now,
     )
     val audit = LocalAuditLogEntity(
@@ -145,14 +246,32 @@ class P26DemoSeeder(
       module = "P26_FOUNDATION",
       action = "SEED_DIGITAL_OFFICE",
       allowed = true,
-      summaryAr = "تمت تهيئة البيانات التجريبية لمكتب المدرسة الرقمي: 4 معاملات رسمية، مرفقان وصفيان، و3 قيود دورة عمل.",
+      summaryAr = "تمت تهيئة البيانات التجريبية لمكتب المدرسة الرقمي: ${docs.size} معاملات رسمية (تشمل مسودة مذكرة ومعاملة مؤرشفة وقراراً سرياً)، ${attachments.size} مرفقات وصفية، و${logs.size} قيد دورة عمل.",
       createdAtEpochMs = now,
     )
 
-    seedDao.seedP26IfAbsent(seedMeta, docs, attachments, logs, audit)
+    val seeded = seedDao.seedP26IfAbsent(seedMeta, docs, attachments, logs, audit)
+    if (seeded) {
+      seedDao.insertAuditLog(
+        LocalAuditLogEntity(
+          id = SYNTHETIC_CONF_DENIED_AUDIT_ID,
+          schoolId = schoolId,
+          actorProfileId = adminStaff.id,
+          actorRole = adminStaff.roleName,
+          module = "DIGITAL_OFFICE",
+          action = "CONFIDENTIAL_DOC_ACCESS",
+          allowed = false,
+          summaryAr = "[مثال تجريبي مصطنع] محاولة افتراضية مرفوضة للوصول إلى وثيقة سرية — لإظهار كيفية توثيق قرارات المنع في مركز التدقيق، وليست محاولة حقيقية.",
+          createdAtEpochMs = now - 50_000,
+        ),
+      )
+    }
+    seeded
   }
 
   companion object {
     const val SEED_KEY_P26_V1 = "iraqi_demo_p26_digital_office_seed_v1"
+    const val SEED_REVISION = 3
+    const val SYNTHETIC_CONF_DENIED_AUDIT_ID = "audit_demo_synth_office_conf_denied"
   }
 }

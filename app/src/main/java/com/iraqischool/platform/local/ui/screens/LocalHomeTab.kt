@@ -147,7 +147,7 @@ private fun buildRoleKpis(snapshot: LocalDashboardSnapshot): List<LiveKpiCardDat
             id = "tasks",
             label = "المهام المفتوحة بالمدرسة",
             value = tk.openTasks.toString(),
-            supportingText = if (tk.overdueTasks > 0) "${tk.overdueTasks} متأخرة (نطاق المدرسة)" else "لا توجد متأخرة",
+            supportingText = if (tk.overdueTasks > 0) "${tk.overdueTasks} متأخرة" else "لا توجد متأخرة",
             tone = if (tk.overdueTasks > 0) StatusTone.WARNING else StatusTone.NEUTRAL,
             domainCategory = ModuleCategory.DAILY_FOLLOWUP_CALENDAR,
             targetRequest = LocalModuleRequest(SchoolModule.CALENDAR_TASKS, initialTabIndex = 1),
@@ -270,7 +270,7 @@ private fun buildRoleKpis(snapshot: LocalDashboardSnapshot): List<LiveKpiCardDat
         addIfAllowed(
           LiveKpiCardData(
             id = "tasks",
-            label = "المهام المفتوحة (نطاق المدرسة)",
+            label = "مهام المدرسة المفتوحة",
             value = tk.openTasks.toString(),
             supportingText = if (tk.overdueTasks > 0) "${tk.overdueTasks} متأخرة على مستوى المدرسة" else "فعاليات المدرسة: ${tk.activeUpcomingEvents}",
             tone = if (tk.overdueTasks > 0) StatusTone.WARNING else StatusTone.NEUTRAL,
@@ -328,7 +328,7 @@ private fun buildRoleKpis(snapshot: LocalDashboardSnapshot): List<LiveKpiCardDat
             id = "tasks",
             label = "المهام المفتوحة بالمدرسة",
             value = tk.openTasks.toString(),
-            supportingText = if (tk.overdueTasks > 0) "${tk.overdueTasks} متأخرة (نطاق المدرسة)" else "لا توجد متأخرة",
+            supportingText = if (tk.overdueTasks > 0) "${tk.overdueTasks} متأخرة" else "لا توجد متأخرة",
             tone = if (tk.overdueTasks > 0) StatusTone.WARNING else StatusTone.NEUTRAL,
             domainCategory = ModuleCategory.DAILY_FOLLOWUP_CALENDAR,
             targetRequest = LocalModuleRequest(SchoolModule.CALENDAR_TASKS, initialTabIndex = 1),
@@ -351,30 +351,69 @@ private fun buildRoleKpis(snapshot: LocalDashboardSnapshot): List<LiveKpiCardDat
             targetRequest = LocalModuleRequest(SchoolModule.FINANCIAL_MANAGEMENT, initialTabIndex = 0),
           ),
         )
-        addIfAllowed(
-          LiveKpiCardData(
-            id = "finance_due",
-            label = "الأقساط المستحقة",
-            value = IqdMoneyUtils.formatIqd(fin.totalOutstandingIqd),
-            supportingText = "فواتير متأخرة: ${fin.overdueInvoicesCount}",
-            tone = if (fin.overdueInvoicesCount > 0) StatusTone.ERROR else StatusTone.WARNING,
-            domainCategory = ModuleCategory.ADMIN_FINANCE,
-            flatStyle = true,
-            targetRequest = LocalModuleRequest(SchoolModule.FINANCIAL_MANAGEMENT, initialTabIndex = 1),
-          ),
-        )
-        addIfAllowed(
-          LiveKpiCardData(
-            id = "finance_invoices",
-            label = "فواتير غير مسددة",
-            value = fin.unpaidOrPartialInvoicesCount.toString(),
-            supportingText = "غير مسددة أو جزئية",
-            tone = if (fin.unpaidOrPartialInvoicesCount > 0) StatusTone.WARNING else StatusTone.SUCCESS,
-            domainCategory = ModuleCategory.ADMIN_FINANCE,
-            flatStyle = true,
-            targetRequest = LocalModuleRequest(SchoolModule.FINANCIAL_MANAGEMENT, initialTabIndex = 1),
-          ),
-        )
+        if (fin.tuitionEnabled) {
+          addIfAllowed(
+            LiveKpiCardData(
+              id = "finance_due",
+              label = "الأقساط المستحقة",
+              value = IqdMoneyUtils.formatIqd(fin.totalOutstandingIqd),
+              supportingText = "فواتير متأخرة: ${fin.overdueInvoicesCount}",
+              tone = if (fin.overdueInvoicesCount > 0) StatusTone.ERROR else StatusTone.WARNING,
+              domainCategory = ModuleCategory.ADMIN_FINANCE,
+              flatStyle = true,
+              targetRequest = LocalModuleRequest(
+                module = SchoolModule.FINANCIAL_MANAGEMENT,
+                initialTabId = "fin_tab_invoices",
+              ),
+            ),
+          )
+          addIfAllowed(
+            LiveKpiCardData(
+              id = "finance_invoices",
+              label = "فواتير غير مسددة",
+              value = fin.unpaidOrPartialInvoicesCount.toString(),
+              supportingText = "غير مسددة أو جزئية",
+              tone = if (fin.unpaidOrPartialInvoicesCount > 0) StatusTone.WARNING else StatusTone.SUCCESS,
+              domainCategory = ModuleCategory.ADMIN_FINANCE,
+              flatStyle = true,
+              targetRequest = LocalModuleRequest(
+                module = SchoolModule.FINANCIAL_MANAGEMENT,
+                initialTabId = "fin_tab_invoices",
+              ),
+            ),
+          )
+        } else {
+          addIfAllowed(
+            LiveKpiCardData(
+              id = "finance_revenue",
+              label = "الإيرادات العامة",
+              value = IqdMoneyUtils.formatIqd(fin.totalRevenueIqd),
+              supportingText = "إيرادات مرحلة",
+              tone = StatusTone.INFO,
+              domainCategory = ModuleCategory.ADMIN_FINANCE,
+              flatStyle = true,
+              targetRequest = LocalModuleRequest(
+                module = SchoolModule.FINANCIAL_MANAGEMENT,
+                initialTabId = "fin_tab_vouchers",
+              ),
+            ),
+          )
+          addIfAllowed(
+            LiveKpiCardData(
+              id = "finance_expenses",
+              label = "المصروفات العامة",
+              value = IqdMoneyUtils.formatIqd(fin.totalExpensesIqd),
+              supportingText = "مصروفات مرحلة",
+              tone = StatusTone.WARNING,
+              domainCategory = ModuleCategory.ADMIN_FINANCE,
+              flatStyle = true,
+              targetRequest = LocalModuleRequest(
+                module = SchoolModule.FINANCIAL_MANAGEMENT,
+                initialTabId = "fin_tab_vouchers",
+              ),
+            ),
+          )
+        }
       }
       snapshot.office?.let { off ->
         addIfAllowed(
@@ -397,7 +436,7 @@ private fun buildRoleKpis(snapshot: LocalDashboardSnapshot): List<LiveKpiCardDat
         addIfAllowed(
           LiveKpiCardData(
             id = "system_schema",
-            label = "سلامة قاعدة البيانات",
+            label = "سلامة بيانات النظام",
             value = "إصدار ${sys.schemaVersion}",
             supportingText = "أعوام دراسية: ${sys.academicYearsCount}",
             tone = StatusTone.SUCCESS,
@@ -435,7 +474,7 @@ private fun buildRoleKpis(snapshot: LocalDashboardSnapshot): List<LiveKpiCardDat
         addIfAllowed(
           LiveKpiCardData(
             id = "tasks",
-            label = "المهام التشغيلية (نطاق المدرسة)",
+            label = "المهام التشغيلية المفتوحة",
             value = tk.openTasks.toString(),
             supportingText = if (tk.overdueTasks > 0) "${tk.overdueTasks} متأخرة على مستوى المدرسة" else "إجمالي مفتوح بالمدرسة",
             tone = if (tk.overdueTasks > 0) StatusTone.WARNING else StatusTone.NEUTRAL,
@@ -460,11 +499,14 @@ fun LocalHomeTab(
   onOpenModuleRequest: ((LocalModuleRequest) -> Unit)? = null,
   onRetryDashboard: () -> Unit = {},
   workspaceSubtitle: String? = null,
+  onSwitchRoleClick: (() -> Unit)? = null,
 ) {
   val school = state.school ?: return
   val activeRole = state.activeSession.activeRole
   val currentYear = state.academicYears.firstOrNull { it.isCurrent } ?: state.academicYears.firstOrNull()
-  val shortcuts = remember(activeRole) { LocalModuleRegistry.quickShortcutsForRole(activeRole) }
+  val shortcuts = remember(activeRole, school.schoolType) {
+    LocalModuleRegistry.quickShortcutsForRole(activeRole, school.schoolType)
+  }
   val navigateToRequest: (LocalModuleRequest) -> Unit = { req ->
     if (onOpenModuleRequest != null) onOpenModuleRequest(req) else onOpenModule(req.module)
   }
@@ -493,10 +535,27 @@ fun LocalHomeTab(
         activeProfile = state.activeProfile,
         currentYearLabel = currentYear?.label,
         workspaceSubtitle = workspaceSubtitle,
+        onRoleBadgeClick = onSwitchRoleClick,
         trailing = readySnapshot?.let { snap ->
           { HeroTrailingVisual(snapshot = snap) }
         },
       )
+    }
+
+    if (shortcuts.isNotEmpty()) {
+      item(key = "home_quick_actions_section") {
+        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+          SectionHeader(
+            title = "اختصارات سريعة",
+            subtitle = "وصول مباشر لأكثر أقسامك استخداماً اليوم.",
+          )
+          CompactQuickActionsGrid(
+            shortcuts = shortcuts,
+            testTagForModule = ::quickOpenTestTag,
+            onClick = { module -> navigateToRequest(LocalModuleRequest(module)) },
+          )
+        }
+      }
     }
 
     when (val dashState = state.dashboardState) {
@@ -540,7 +599,10 @@ fun LocalHomeTab(
           val priorities = buildTodayPriorities(snapshot)
           val kpis = buildRoleKpis(snapshot)
           val seals = computeProvableSeals(snapshot)
+          val priorityModules = priorities.map { it.targetRequest.module }.toSet()
+          val extraAlerts = snapshot.alerts.filter { it.targetModule !in priorityModules }
 
+          // Zone 2: Priority Inbox (max 3 actionable items + strictly non-duplicate alerts if any)
           item {
             TodayPrioritiesSection(
               priorities = priorities,
@@ -548,9 +610,27 @@ fun LocalHomeTab(
             )
           }
 
+          if (extraAlerts.isNotEmpty()) {
+            item {
+              DashboardAlertsSection(
+                alerts = extraAlerts,
+                onAlertClick = { alert ->
+                  navigateToRequest(
+                    LocalModuleRequest(
+                      module = alert.targetModule,
+                      initialTabIndex = if (alert.targetTabId != null) null else alert.targetTabIndex,
+                      initialTabId = alert.targetTabId,
+                    ),
+                  )
+                },
+              )
+            }
+          }
+
+          // Zone 3: School KPI 2x2 Grid
           item {
             SectionHeader(
-              title = "ملخص الحالة المهمة",
+              title = "مؤشرات المدرسة",
               subtitle = "مؤشرات حية مخصّصة لدور «${activeRole.arabicLabel()}» • ${snapshot.todayIso}",
             )
           }
@@ -576,8 +656,26 @@ fun LocalHomeTab(
             }
           }
 
-          if (seals.isNotEmpty()) {
-            item { ProvableSealsSection(seals = seals) }
+          // Zone 4: Institutional & Financial Pulse (RBAC-strict, private vs government separated)
+          val hasFinanceSection = (activeRole == SchoolRole.PRINCIPAL || activeRole == SchoolRole.ACCOUNTANT) &&
+            snapshot.finance != null &&
+            LocalPermissionPolicy.canViewModule(activeRole, SchoolModule.FINANCIAL_MANAGEMENT)
+          val hasPulseContent =
+            (snapshot.grades != null && LocalPermissionPolicy.canViewModule(activeRole, SchoolModule.GRADES_EXAMS)) ||
+              ((activeRole == SchoolRole.PRINCIPAL || activeRole == SchoolRole.TECH_ADMIN) &&
+                snapshot.people?.activeTeachers != null &&
+                LocalPermissionPolicy.canViewModule(activeRole, SchoolModule.TEACHER_MANAGEMENT)) ||
+              hasFinanceSection ||
+              (activeRole == SchoolRole.TECH_ADMIN && snapshot.system != null) ||
+              seals.isNotEmpty()
+
+          if (hasPulseContent) {
+            item {
+              SectionHeader(
+                title = if (hasFinanceSection) "النبض المؤسسي والمالي" else "النبض المؤسسي",
+                subtitle = "صورة شاملة لمسارات العمل والالتزام المالي بحسب صلاحياتك.",
+              )
+            }
           }
 
           snapshot.grades?.let { gr ->
@@ -643,40 +741,27 @@ fun LocalHomeTab(
             }
           }
 
-          item {
-            DashboardAlertsSection(
-              alerts = snapshot.alerts,
-              onAlertClick = { alert ->
-                navigateToRequest(
-                  LocalModuleRequest(
-                    module = alert.targetModule,
-                    initialTabIndex = alert.targetTabIndex,
-                  ),
-                )
-              },
-            )
+          if (seals.isNotEmpty()) {
+            item { ProvableSealsSection(seals = seals) }
           }
         }
       }
     }
 
-    if (shortcuts.isNotEmpty()) {
-      item {
-        SectionHeader(
-          title = "إجراءات سريعة",
-          subtitle = "وصول مباشر لأكثر مهام دورك استخداماً.",
-        )
-      }
-      item {
-        CompactQuickActionsGrid(
-          shortcuts = shortcuts,
-          testTagForModule = ::quickOpenTestTag,
-          onClick = { module -> navigateToRequest(LocalModuleRequest(module)) },
-        )
-      }
+    // Zone 5: Four-Domain Gateway
+    item {
+      SectionHeader(
+        title = "بوابة جميع الأقسام",
+        subtitle = "استعرض جميع مجالات المنصة المتاحة بحسب صلاحيات دورك.",
+      )
     }
 
-    item { BrowseAllModulesCard(onBrowseAllModules = onBrowseAllModules) }
+    item {
+      BrowseAllModulesCard(
+        activeRole = activeRole,
+        onBrowseAllModules = onBrowseAllModules,
+      )
+    }
 
     item { Spacer(Modifier.height(AppSpacing.md)) }
   }
@@ -814,13 +899,8 @@ private fun GamifiedKpiCard(
 
   TactileCard(
     onClick = onClick,
-    enableTactileDepth = !card.flatStyle,
-    borderColor = if (card.flatStyle) {
-      MaterialTheme.colorScheme.outlineVariant
-    } else {
-      palette.accent.copy(alpha = 0.25f)
-    },
-    lipColor = palette.softContainer,
+    enableTactileDepth = false,
+    borderColor = Color.Transparent,
     contentPadding = AppSpacing.cardPaddingCompact,
     modifier = modifier,
   ) {

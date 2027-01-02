@@ -1,5 +1,6 @@
 package com.iraqischool.platform.local.model
 
+import com.iraqischool.platform.local.model.academicprofile.AcademicTerm
 import kotlin.math.roundToInt
 
 enum class AttendanceStatus(val labelAr: String) {
@@ -9,8 +10,22 @@ enum class AttendanceStatus(val labelAr: String) {
   EXCUSED("إجازة");
 
   companion object {
+    /**
+     * Strict parser for analytics/accuracy paths: returns `null` for blank or unknown status
+     * values instead of silently defaulting to [PRESENT].
+     */
+    fun fromWireOrNull(value: String?): AttendanceStatus? {
+      val trimmed = value?.trim().orEmpty()
+      if (trimmed.isEmpty()) return null
+      return entries.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+    }
+
+    /**
+     * Legacy non-null parser retained for untouched existing repositories.
+     * Analytics code must use [fromWireOrNull].
+     */
     fun fromWire(value: String?): AttendanceStatus =
-      entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: PRESENT
+      fromWireOrNull(value) ?: PRESENT
   }
 }
 
@@ -89,6 +104,7 @@ data class ExamModel(
   val subjectNameAr: String,
   val title: String,
   val examType: ExamType,
+  val academicTerm: AcademicTerm = AcademicTerm.UNSPECIFIED,
   val examDateIso: String,
   val maxScore: Double,
   val passingScore: Double,
@@ -149,7 +165,15 @@ data class StudentGradeSummary(
   val overallPercent: Double,
   val passedAll: Boolean,
   val resultBandAr: String,
-)
+  val approvedSubjectsCount: Int = 0,
+  val passedApprovedExamsCount: Int = 0,
+  val failedApprovedExamsCount: Int = 0,
+  val draftOrReviewCount: Int = 0,
+  val isWeighted: Boolean = false,
+  val isOfficialFinalGpa: Boolean = false,
+) {
+  val hasApprovedResults: Boolean get() = examsCount > 0
+}
 
 object GradeCalculator {
   fun percentage(score: Double, maxScore: Double): Double {
@@ -197,15 +221,48 @@ object GradeCalculator {
     )
   }
 
+  fun isStrictlyApprovedGrade(
+    isExamArchived: Boolean,
+    examWorkflowStatus: GradeWorkflowStatus,
+    isGradeLocked: Boolean,
+    maxScore: Double,
+    score: Double,
+  ): Boolean =
+    !isExamArchived &&
+      examWorkflowStatus == GradeWorkflowStatus.APPROVED_LOCKED &&
+      isGradeLocked &&
+      maxScore.isFinite() &&
+      maxScore > 0.0 &&
+      score.isFinite()
+
+  fun computeUnweightedApprovedPercent(
+    approvedScoreAndMax: List<Pair<Double, Double>>,
+  ): Double? {
+    if (approvedScoreAndMax.isEmpty()) return null
+    val percents = approvedScoreAndMax.map { (score, maxScore) -> percentage(score, maxScore) }
+    return ((percents.average() * 10.0).roundToInt()) / 10.0
+  }
+
   fun computeStudentSummary(
     studentId: String,
     studentName: String,
     studentCode: String,
     grades: List<StudentGradeModel>,
+    approvedSubjectsCount: Int = 0,
+    unweightedSubjectPercents: List<Double> = emptyList(),
+    draftOrReviewCount: Int = 0,
   ): StudentGradeSummary {
     val earned = (grades.sumOf { it.score } * 100.0).roundToInt() / 100.0
     val maxTotal = (grades.sumOf { it.maxScore } * 100.0).roundToInt() / 100.0
-    val pct = percentage(earned, maxTotal)
+    val pct = when {
+      unweightedSubjectPercents.isNotEmpty() ->
+        ((unweightedSubjectPercents.average() * 10.0).roundToInt()) / 10.0
+      grades.isNotEmpty() ->
+        computeUnweightedApprovedPercent(grades.map { it.score to it.maxScore }) ?: 0.0
+      else -> 0.0
+    }
+    val passedCount = grades.count { it.passed }
+    val failedCount = grades.size - passedCount
     return StudentGradeSummary(
       studentId = studentId,
       studentName = studentName,
@@ -215,7 +272,13 @@ object GradeCalculator {
       totalMax = maxTotal,
       overallPercent = pct,
       passedAll = grades.isNotEmpty() && grades.all { it.passed },
-      resultBandAr = if (grades.isEmpty()) "لا توجد درجات" else gradeBandAr(pct),
+      resultBandAr = if (grades.isEmpty()) "لا توجد نتائج معتمدة" else gradeBandAr(pct),
+      approvedSubjectsCount = approvedSubjectsCount,
+      passedApprovedExamsCount = passedCount,
+      failedApprovedExamsCount = failedCount,
+      draftOrReviewCount = draftOrReviewCount,
+      isWeighted = false,
+      isOfficialFinalGpa = false,
     )
   }
 }

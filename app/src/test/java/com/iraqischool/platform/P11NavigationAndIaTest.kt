@@ -261,9 +261,7 @@ class P11NavigationAndIaTest {
     composeRule.onNodeWithTag("system_tab_diagnostics").performClick()
     composeRule.waitForIdle()
     composeRule.onAllNodesWithText("DraftDatabase", substring = true).assertCountEquals(0)
-    composeRule.onNodeWithTag("local_system_list").performScrollToNode(hasTestTag("system_diagnostics_toggle"))
-    composeRule.onNodeWithTag("system_diagnostics_toggle").performClick()
-    composeRule.waitForIdle()
-    composeRule.onNodeWithText("DraftDatabase", substring = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("system_diagnostics_toggle").assertDoesNotExist()
+    composeRule.onNodeWithTag("open_legacy_cloud_flow_button").assertDoesNotExist()
   }
 }

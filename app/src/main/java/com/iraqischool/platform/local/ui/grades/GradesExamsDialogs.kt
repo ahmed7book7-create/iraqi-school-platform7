@@ -26,12 +26,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.iraqischool.platform.local.model.CalendarDateUtils
 import com.iraqischool.platform.local.model.ExamModel
 import com.iraqischool.platform.local.model.ExamType
 import com.iraqischool.platform.local.model.SectionModel
 import com.iraqischool.platform.local.model.StudentGradeModel
 import com.iraqischool.platform.local.model.StudentModel
 import com.iraqischool.platform.local.model.SubjectModel
+import com.iraqischool.platform.local.model.academicprofile.AcademicTerm
 import com.iraqischool.platform.local.ui.SafeDialogCancelButton
 import com.iraqischool.platform.local.ui.SafeDialogErrorBanner
 import com.iraqischool.platform.local.ui.SafeDialogSaveButton
@@ -51,20 +53,31 @@ fun CreateExamDialog(
     dateIso: String,
     maxScore: Double,
     passingScore: Double,
+    academicTerm: AcademicTerm,
   ) -> Unit,
+  subjectsForSection: (String) -> List<SubjectModel> = { subjects },
+  isTeacherScoped: Boolean = false,
   isSaving: Boolean = false,
   externalErrorAr: String? = null,
+  defaultDateIso: String = CalendarDateUtils.todayIsoFromEpochMs(System.currentTimeMillis()),
 ) {
-  var sectionId by remember { mutableStateOf(sections.firstOrNull()?.id.orEmpty()) }
-  var subjectId by remember { mutableStateOf(subjects.firstOrNull()?.id.orEmpty()) }
+  var sectionId by remember(sections) { mutableStateOf(sections.firstOrNull()?.id.orEmpty()) }
+  val availableSubjects = remember(sectionId, subjects, subjectsForSection) {
+    if (sectionId.isBlank()) emptyList() else subjectsForSection(sectionId)
+  }
+  var subjectId by remember(sectionId, availableSubjects) {
+    mutableStateOf(availableSubjects.firstOrNull()?.id.orEmpty())
+  }
   var title by remember { mutableStateOf("") }
   var examType by remember { mutableStateOf(ExamType.MONTHLY) }
-  var dateIso by remember { mutableStateOf("2026-12-21") }
+  var academicTerm by remember { mutableStateOf(AcademicTerm.TERM_1) }
+  var dateIso by remember { mutableStateOf(defaultDateIso) }
   var maxScoreText by remember { mutableStateOf("100") }
   var passScoreText by remember { mutableStateOf("50") }
   var secExpanded by remember { mutableStateOf(false) }
   var subjExpanded by remember { mutableStateOf(false) }
   var localErrorAr by remember { mutableStateOf<String?>(null) }
+  val selectableTerms = remember { AcademicTerm.entries.filter { it != AcademicTerm.UNSPECIFIED } }
 
   SafeAlertDialogFrame(
     onDismissRequest = { if (!isSaving) onDismiss() },
@@ -83,44 +96,87 @@ fun CreateExamDialog(
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("exam_title_input"),
         )
+        if (isTeacherScoped && (sections.isEmpty() || availableSubjects.isEmpty())) {
+          Text(
+            text = "لا توجد شعب أو مواد مسندة لك حالياً في العام الدراسي النشط.",
+            modifier = Modifier.testTag("create_exam_no_assignments_notice"),
+          )
+        }
         ExposedDropdownMenuBox(
-          expanded = secExpanded && !isSaving,
-          onExpandedChange = { if (!isSaving) secExpanded = !secExpanded },
+          expanded = secExpanded && !isSaving && sections.isNotEmpty(),
+          onExpandedChange = { if (!isSaving && sections.isNotEmpty()) secExpanded = !secExpanded },
         ) {
           OutlinedTextField(
             value = sections.firstOrNull { it.id == sectionId }?.displayLabel ?: "اختر الشعبة",
             onValueChange = {},
             readOnly = true,
-            enabled = !isSaving,
-            label = { Text("الشعبة") },
+            enabled = !isSaving && sections.isNotEmpty(),
+            label = { Text(if (isTeacherScoped) "الشعبة المسندة" else "الشعبة") },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = secExpanded) },
-            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+            modifier = Modifier
+              .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+              .fillMaxWidth()
+              .testTag("exam_section_dropdown"),
           )
-          ExposedDropdownMenu(expanded = secExpanded && !isSaving, onDismissRequest = { secExpanded = false }) {
+          ExposedDropdownMenu(expanded = secExpanded && !isSaving && sections.isNotEmpty(), onDismissRequest = { secExpanded = false }) {
             sections.forEach { s ->
-              DropdownMenuItem(text = { Text(s.displayLabel) }, onClick = { sectionId = s.id; secExpanded = false; localErrorAr = null })
+              DropdownMenuItem(
+                text = { Text(s.displayLabel) },
+                onClick = {
+                  sectionId = s.id
+                  subjectId = subjectsForSection(s.id).firstOrNull()?.id.orEmpty()
+                  secExpanded = false
+                  localErrorAr = null
+                },
+                modifier = Modifier.testTag("exam_section_option_${s.id}"),
+              )
             }
           }
         }
         ExposedDropdownMenuBox(
-          expanded = subjExpanded && !isSaving,
-          onExpandedChange = { if (!isSaving) subjExpanded = !subjExpanded },
+          expanded = subjExpanded && !isSaving && availableSubjects.isNotEmpty(),
+          onExpandedChange = { if (!isSaving && availableSubjects.isNotEmpty()) subjExpanded = !subjExpanded },
         ) {
           OutlinedTextField(
-            value = subjects.firstOrNull { it.id == subjectId }?.nameAr ?: "اختر المادة",
+            value = availableSubjects.firstOrNull { it.id == subjectId }?.nameAr ?: "اختر المادة",
             onValueChange = {},
             readOnly = true,
-            enabled = !isSaving,
-            label = { Text("المادة الدراسية") },
+            enabled = !isSaving && availableSubjects.isNotEmpty(),
+            label = { Text(if (isTeacherScoped) "المادة المسندة" else "المادة الدراسية") },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = subjExpanded) },
-            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+            modifier = Modifier
+              .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+              .fillMaxWidth()
+              .testTag("exam_subject_dropdown"),
           )
-          ExposedDropdownMenu(expanded = subjExpanded && !isSaving, onDismissRequest = { subjExpanded = false }) {
-            subjects.forEach { subj ->
-              DropdownMenuItem(text = { Text(subj.nameAr) }, onClick = { subjectId = subj.id; subjExpanded = false; localErrorAr = null })
+          ExposedDropdownMenu(expanded = subjExpanded && !isSaving && availableSubjects.isNotEmpty(), onDismissRequest = { subjExpanded = false }) {
+            availableSubjects.forEach { subj ->
+              DropdownMenuItem(
+                text = { Text(subj.nameAr) },
+                onClick = { subjectId = subj.id; subjExpanded = false; localErrorAr = null },
+                modifier = Modifier.testTag("exam_subject_option_${subj.id}"),
+              )
             }
           }
         }
+        Text(text = "الفصل الدراسي")
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          selectableTerms.forEach { term ->
+            FilterChip(
+              selected = academicTerm == term,
+              enabled = !isSaving,
+              onClick = { academicTerm = term; localErrorAr = null },
+              label = { Text(term.labelAr) },
+              modifier = Modifier
+                .heightIn(min = AppComponentSizes.minTouchTarget)
+                .testTag("exam_term_chip_${term.name}"),
+            )
+          }
+        }
+        Text(text = "نوع الامتحان")
         FlowRow(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -140,6 +196,7 @@ fun CreateExamDialog(
           onValueChange = { dateIso = it; localErrorAr = null },
           enabled = !isSaving,
           label = "تاريخ الامتحان",
+          todayIso = defaultDateIso,
           fieldTestTag = "exam_date_input",
         )
         OutlinedTextField(value = maxScoreText, onValueChange = { maxScoreText = it; localErrorAr = null }, enabled = !isSaving, label = { Text("الدرجة القصوى") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("exam_max_score_input"))
@@ -163,7 +220,7 @@ fun CreateExamDialog(
               localErrorAr = "درجة النجاح يجب أن تكون رقماً بين 0 والدرجة القصوى."
             else -> {
               localErrorAr = null
-              onSave(sectionId, subjectId, title, examType, dateIso, maxScore, passScore)
+              onSave(sectionId, subjectId, title, examType, dateIso, maxScore, passScore, academicTerm)
             }
           }
         },

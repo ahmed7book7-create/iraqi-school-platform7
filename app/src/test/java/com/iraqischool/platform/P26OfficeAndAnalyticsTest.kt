@@ -14,6 +14,7 @@ import com.iraqischool.platform.local.data.repository.AnalyticsDataQualityReposi
 import com.iraqischool.platform.local.data.repository.DigitalOfficeRepository
 import com.iraqischool.platform.local.data.repository.FinancialRepository
 import com.iraqischool.platform.local.data.repository.LocalRepositoryResult
+import com.iraqischool.platform.local.data.seed.DemoSeedDates
 import com.iraqischool.platform.local.data.seed.IraqiDemoSchoolSeeder
 import com.iraqischool.platform.local.data.seed.P22AcademicDemoSeeder
 import com.iraqischool.platform.local.data.seed.P23AcademicRecordsDemoSeeder
@@ -113,13 +114,13 @@ class P26OfficeAndAnalyticsTest {
     val adminStaff = profiles.first { it.roleName == SchoolRole.ADMIN_STAFF.name }
     val vicePrincipal = profiles.first { it.roleName == SchoolRole.VICE_PRINCIPAL.name }
 
-    // Confidential filtering: PRINCIPAL & VICE_PRINCIPAL see 4 docs; ADMIN_STAFF sees only 3
+    // Confidential filtering: PRINCIPAL & VICE_PRINCIPAL see 6 docs; ADMIN_STAFF sees only 5
     val pSnap = (repo.observeOfficeSnapshot(schoolId, SchoolRole.PRINCIPAL).first() as LocalRepositoryResult.Success).data
     val vpSnap = (repo.observeOfficeSnapshot(schoolId, SchoolRole.VICE_PRINCIPAL).first() as LocalRepositoryResult.Success).data
     val staffSnap = (repo.observeOfficeSnapshot(schoolId, SchoolRole.ADMIN_STAFF).first() as LocalRepositoryResult.Success).data
-    assertEquals(4, pSnap.documents.size)
-    assertEquals(4, vpSnap.documents.size)
-    assertEquals(3, staffSnap.documents.size)
+    assertEquals(6, pSnap.documents.size)
+    assertEquals(6, vpSnap.documents.size)
+    assertEquals(5, staffSnap.documents.size)
     assertTrue(staffSnap.documents.none { it.isConfidential })
 
     // TEACHER is strictly denied on read & write
@@ -282,7 +283,7 @@ class P26OfficeAndAnalyticsTest {
     assertNull(tech.educationalTools)
     val techOffice = requireNotNull(tech.digitalOffice)
     assertNull(techOffice.confidentialCount)
-    assertEquals(3, techOffice.visibleDocuments)
+    assertEquals(5, techOffice.visibleDocuments)
     val hiddenModules = setOf(
       SchoolModule.STUDENT_MANAGEMENT,
       SchoolModule.ATTENDANCE_ABSENCE,
@@ -298,14 +299,15 @@ class P26OfficeAndAnalyticsTest {
     val dbName = "p26_live_persist_${System.nanoTime()}.db"
     val db1 = openDiskDb(dbName)
     val (schoolId, principalId, yearId) = seedAll(db1)
-    val analytics1 = buildAnalyticsRepo(db1, todayIso = "2026-12-21")
+    val today = DemoSeedDates.todayIso(System.currentTimeMillis())
+    val analytics1 = buildAnalyticsRepo(db1, todayIso = today)
     val officeRepo1 = DigitalOfficeRepository(db1.localSchoolDao(), db1.digitalOfficeDao())
 
     val before = (analytics1.observeAnalytics(schoolId, SchoolRole.PRINCIPAL).first() as LocalRepositoryResult.Success).data
-    assertEquals(4, before.digitalOffice!!.visibleDocuments)
+    assertEquals(6, before.digitalOffice!!.visibleDocuments)
     assertTrue(before.demoRecordsCount > 0)
     assertEquals(0, before.operationalRecordsCount)
-    // Demo IN-2026-001 has dueDate 2026-12-18 < 2026-12-21 and status IN_REVIEW -> detected overdue!
+    // Demo IN-2026-001 has dueDate = today - 2 and status IN_REVIEW -> detected overdue!
     assertTrue(before.issues.any { it.id == "dq_office_overdue_docs" })
 
     // Add 1 real operational office document -> metrics and operational count must update live
@@ -313,18 +315,18 @@ class P26OfficeAndAnalyticsTest {
       officeRepo1.createDocument(
         schoolId, SchoolRole.PRINCIPAL, principalId, yearId,
         OfficeDocumentType.CIRCULAR, "تعميم تشغيلي جديد", "نص", "الكادر",
-        "2026-12-21", null, OfficePriority.NORMAL, null, false, "CIR-OP-001",
+        today, null, OfficePriority.NORMAL, null, false, "CIR-OP-001",
       ) is LocalRepositoryResult.Success,
     )
     val after = (analytics1.observeAnalytics(schoolId, SchoolRole.PRINCIPAL).first() as LocalRepositoryResult.Success).data
-    assertEquals(5, after.digitalOffice!!.visibleDocuments)
+    assertEquals(7, after.digitalOffice!!.visibleDocuments)
     assertEquals(1, after.operationalRecordsCount)
     assertEquals(before.demoRecordsCount, after.demoRecordsCount)
     db1.close()
 
     // Reopen disk DB and verify persistence & DraftDatabase isolation
     val db2 = openDiskDb(dbName)
-    val analytics2 = buildAnalyticsRepo(db2, todayIso = "2026-12-21")
+    val analytics2 = buildAnalyticsRepo(db2, todayIso = today)
     val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scope = it }
     val sessionStore = createTempSessionStore(tempFolder.root, dsScope).apply { setSharedDeviceMode(false) }
     val dDb = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), DraftDatabase::class.java)
@@ -336,7 +338,7 @@ class P26OfficeAndAnalyticsTest {
     draftRepo.purgeAllDrafts()
 
     val reopened = (analytics2.observeAnalytics(schoolId, SchoolRole.PRINCIPAL).first() as LocalRepositoryResult.Success).data
-    assertEquals(5, reopened.digitalOffice!!.visibleDocuments)
+    assertEquals(7, reopened.digitalOffice!!.visibleDocuments)
     assertEquals(1, reopened.operationalRecordsCount)
   }
 }

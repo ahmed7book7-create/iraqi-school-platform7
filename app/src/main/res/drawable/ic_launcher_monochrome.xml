@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Pointed Mesopotamian arch silhouette within the 66dp safe zone -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34,76 L34,50 C34,40 42,33 54,26 C66,33 74,40 74,50 L74,76 L58,76 M50,76 L34,76"
+        android:strokeWidth="4.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Open book silhouette -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,48 C50,45 45,44 40,45 L40,61 C45,60 50,61 54,64 C58,61 63,60 68,61 L68,45 C63,44 58,45 54,48 Z" />
+    <!-- Subtle upward growth rays -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,75 L54,68 M54,75 L46,69 M54,75 L62,69"
+        android:strokeWidth="2.8"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+</vector>

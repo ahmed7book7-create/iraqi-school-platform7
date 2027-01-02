@@ -119,15 +119,26 @@ fun SectionFormDialog(
   onSave: (yearId: String, gradeId: String, nameAr: String, capacity: Int, roomLabel: String) -> Unit,
   isSaving: Boolean = false,
   externalErrorAr: String? = null,
+  preselectedGradeId: String? = null,
+  preselectedYearId: String? = null,
 ) {
-  val recordKey = existing?.id ?: "new"
+  val recordKey = existing?.id ?: "new_${preselectedYearId.orEmpty()}_${preselectedGradeId.orEmpty()}"
   val activeYears = remember(years) { years.filter { !it.isArchived } }
   val activeGrades = remember(grades) { grades.filter { !it.isArchived } }
   var selectedYearId by remember(recordKey) {
-    mutableStateOf(existing?.academicYearId ?: activeYears.firstOrNull { it.isCurrent }?.id ?: activeYears.firstOrNull()?.id.orEmpty())
+    mutableStateOf(
+      existing?.academicYearId
+        ?: preselectedYearId?.takeIf { id -> activeYears.any { it.id == id } }
+        ?: activeYears.firstOrNull { it.isCurrent }?.id
+        ?: activeYears.firstOrNull()?.id.orEmpty(),
+    )
   }
   var selectedGradeId by remember(recordKey) {
-    mutableStateOf(existing?.gradeLevelId ?: activeGrades.firstOrNull()?.id.orEmpty())
+    mutableStateOf(
+      existing?.gradeLevelId
+        ?: preselectedGradeId?.takeIf { id -> activeGrades.any { it.id == id } }
+        ?: activeGrades.firstOrNull()?.id.orEmpty(),
+    )
   }
   var name by remember(recordKey) { mutableStateOf(existing?.nameAr ?: "") }
   var capacityText by remember(recordKey) { mutableStateOf((existing?.capacity ?: 32).toString()) }

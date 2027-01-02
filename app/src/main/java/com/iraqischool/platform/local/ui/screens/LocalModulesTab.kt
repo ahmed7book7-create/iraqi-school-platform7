@@ -1,7 +1,5 @@
 package com.iraqischool.platform.local.ui.screens
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,21 +21,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.NavigateNext
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.School
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,13 +38,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.iraqischool.platform.local.model.SchoolModule
+import com.iraqischool.platform.local.model.SchoolType
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
 import com.iraqischool.platform.local.ui.LocalFoundationUiState
 import com.iraqischool.platform.local.ui.LocalModuleRegistry
@@ -63,10 +56,11 @@ import com.iraqischool.platform.ui.components.DomainIconBadge
 import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
 import com.iraqischool.platform.ui.components.GamifiedEmptyState
+import com.iraqischool.platform.ui.components.StandardFilterChip
+import com.iraqischool.platform.ui.components.StandardSearchField
 import com.iraqischool.platform.ui.components.StandardStatusBadge
 import com.iraqischool.platform.ui.components.StatusTone
 import com.iraqischool.platform.ui.components.TactileCard
-import com.iraqischool.platform.ui.theme.AppBorderWidth
 import com.iraqischool.platform.ui.theme.AppComponentSizes
 import com.iraqischool.platform.ui.theme.AppRadii
 import com.iraqischool.platform.ui.theme.AppSpacing
@@ -93,6 +87,7 @@ fun LocalModulesTab(
   onDismissBanner: () -> Unit,
 ) {
   val role = state.activeSession.activeRole
+  val schoolType = state.school?.schoolType
   val domains = IraqiThemeTokens.domainColors
 
   var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -105,7 +100,7 @@ fun LocalModulesTab(
   val restrictedCount = allCount - allowedCount
 
   val normalizedQuery = searchQuery.trim()
-  val filteredCategories = remember(role, normalizedQuery, selectedFilter) {
+  val filteredCategories = remember(role, schoolType, normalizedQuery, selectedFilter) {
     LocalModuleRegistry.MODULES_BY_CATEGORY.mapNotNull { (category, modules) ->
       val visible = modules.filter { spec ->
         val isAllowed = LocalPermissionPolicy.canViewModule(role, spec.module)
@@ -114,9 +109,10 @@ fun LocalModulesTab(
           ModulesAccessFilter.ALLOWED -> isAllowed
           ModulesAccessFilter.RESTRICTED -> !isAllowed
         }
+        val subtitle = effectiveModuleSubtitle(spec.module, schoolType)
         val matchesSearch = normalizedQuery.isEmpty() ||
           spec.module.titleAr.contains(normalizedQuery, ignoreCase = true) ||
-          spec.module.subtitleAr.contains(normalizedQuery, ignoreCase = true) ||
+          subtitle.contains(normalizedQuery, ignoreCase = true) ||
           category.titleAr.contains(normalizedQuery, ignoreCase = true)
         matchesAccess && matchesSearch
       }
@@ -150,49 +146,15 @@ fun LocalModulesTab(
     // Client-side search & access filter bar
     item {
       Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
-        OutlinedTextField(
-          value = searchQuery,
-          onValueChange = { searchQuery = it },
-          placeholder = {
-            Text(
-              text = "ابحث عن قسم أو مهمة…",
-              style = MaterialTheme.typography.bodyMedium,
-            )
-          },
-          leadingIcon = {
-            Icon(
-              imageVector = Icons.Outlined.Search,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          },
-          trailingIcon = {
-            if (searchQuery.isNotEmpty()) {
-              IconButton(
-                onClick = { searchQuery = "" },
-                modifier = Modifier.testTag("modules_clear_search_button"),
-              ) {
-                Icon(
-                  imageVector = Icons.Outlined.Close,
-                  contentDescription = "مسح البحث",
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-            }
-          },
-          singleLine = true,
-          shape = RoundedCornerShape(AppRadii.input),
-          colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-          ),
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("modules_search_input"),
+        StandardSearchField(
+          query = searchQuery,
+          onQueryChange = { searchQuery = it },
+          placeholder = "ابحث عن قسم أو مهمة…",
+          testTagPrefix = "modules_search",
         )
 
         LazyRow(
-          horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+          horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
         ) {
           items(ModulesAccessFilter.entries) { filter ->
             val count = when (filter) {
@@ -200,25 +162,11 @@ fun LocalModulesTab(
               ModulesAccessFilter.ALLOWED -> allowedCount
               ModulesAccessFilter.RESTRICTED -> restrictedCount
             }
-            val selected = selectedFilter == filter
-            FilterChip(
-              selected = selected,
+            StandardFilterChip(
+              label = "${filter.labelAr} ($count)",
+              selected = selectedFilter == filter,
               onClick = { selectedFilter = filter },
-              label = {
-                Text(
-                  text = "${filter.labelAr} ($count)",
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                )
-              },
-              shape = RoundedCornerShape(AppRadii.pill),
-              colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-              ),
-              modifier = Modifier
-                .heightIn(min = AppComponentSizes.minTouchTarget)
-                .testTag(filter.testTag),
+              modifier = Modifier.testTag(filter.testTag),
             )
           }
         }
@@ -244,23 +192,16 @@ fun LocalModulesTab(
         val allowedInDomain = modules.count { LocalPermissionPolicy.canViewModule(role, it.module) }
 
         item(key = "header_${category.name}") {
-          Box(
+          DomainSectionHeader(
+            title = category.titleAr,
+            subtitle = category.subtitleAr,
+            icon = categoryIcon(category),
+            domainPalette = domainPalette,
+            trailingCountLabel = "$allowedInDomain/${modules.size}",
             modifier = Modifier
-              .fillMaxWidth()
-              .padding(top = AppSpacing.md, bottom = AppSpacing.xs)
-              .clip(RoundedCornerShape(AppRadii.card))
-              .background(domainPalette.softContainer.copy(alpha = 0.45f))
-              .padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm),
-          ) {
-            DomainSectionHeader(
-              title = category.titleAr,
-              subtitle = category.subtitleAr,
-              icon = categoryIcon(category),
-              domainPalette = domainPalette,
-              trailingCountLabel = "$allowedInDomain/${modules.size}",
-              modifier = Modifier.testTag("module_category_${category.name.lowercase(Locale.ROOT)}"),
-            )
-          }
+              .padding(top = AppSpacing.lg, bottom = AppSpacing.xxs)
+              .testTag("module_category_${category.name.lowercase(Locale.ROOT)}"),
+          )
         }
 
         items(modules, key = { it.module.name }) { spec ->
@@ -271,6 +212,7 @@ fun LocalModulesTab(
             category = category,
             allowed = allowed,
             featuredWide = isFeaturedWide,
+            schoolType = schoolType,
             onClick = { onOpenModule(spec.module) },
           )
         }
@@ -291,88 +233,104 @@ private fun ModulesHubRoleSummaryCard(
   val statusColors = IraqiThemeTokens.statusColors
   Surface(
     color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    tonalElevation = 1.dp,
     shape = RoundedCornerShape(AppRadii.domainCard),
-    border = BorderStroke(AppBorderWidth.hairline, MaterialTheme.colorScheme.outlineVariant),
     modifier = Modifier
       .fillMaxWidth()
       .testTag("modules_role_summary_card"),
   ) {
     Column(
       modifier = Modifier.padding(AppSpacing.lg),
-      verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+      verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
     ) {
-      Text(
-        text = "أقسام المنصة لدور «$roleLabel»",
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurface,
-      )
-      Text(
-        text = "الأقسام العشرة منظمة ضمن أربعة مجالات لونية ومحمية بصلاحيات كل دور.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      Row(
+      Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs)) {
+        Text(
+          text = "أقسام المنصة لدور «$roleLabel»",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+          text = "منظّمة حسب المجال ومتاحة وفق صلاحيات دورك الحالي.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(AppRadii.medium),
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
       ) {
-        SummaryCountChip(
-          label = "الإجمالي",
-          count = allCount,
-          containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-          contentColor = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.weight(1f),
-        )
-        SummaryCountChip(
-          label = "متاح",
-          count = allowedCount,
-          containerColor = statusColors.successContainer,
-          contentColor = statusColors.onSuccessContainer,
-          modifier = Modifier.weight(1f),
-        )
-        SummaryCountChip(
-          label = "مقيّد",
-          count = restrictedCount,
-          containerColor = statusColors.restrictedContainer,
-          contentColor = statusColors.onRestrictedContainer,
-          modifier = Modifier.weight(1f),
-        )
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(vertical = AppSpacing.sm),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          SummaryCountStat(
+            label = "الإجمالي",
+            count = allCount,
+            valueColor = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+          )
+          VerticalDivider(
+            modifier = Modifier.height(28.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+          )
+          SummaryCountStat(
+            label = "متاح",
+            count = allowedCount,
+            valueColor = statusColors.onSuccessContainer,
+            modifier = Modifier.weight(1f),
+          )
+          VerticalDivider(
+            modifier = Modifier.height(28.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+          )
+          SummaryCountStat(
+            label = "مقيّد",
+            count = restrictedCount,
+            valueColor = statusColors.onRestrictedContainer,
+            modifier = Modifier.weight(1f),
+          )
+        }
       }
     }
   }
 }
 
 @Composable
-private fun SummaryCountChip(
+private fun SummaryCountStat(
   label: String,
   count: Int,
-  containerColor: androidx.compose.ui.graphics.Color,
-  contentColor: androidx.compose.ui.graphics.Color,
+  valueColor: Color,
   modifier: Modifier = Modifier,
 ) {
-  Surface(
-    color = containerColor,
-    shape = RoundedCornerShape(AppRadii.medium),
-    modifier = modifier,
+  Column(
+    modifier = modifier.padding(horizontal = AppSpacing.xs),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs),
   ) {
-    Column(
-      modifier = Modifier.padding(horizontal = AppSpacing.sm, vertical = AppSpacing.xs + AppSpacing.xxs),
-      horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-      Text(
-        text = count.toString(),
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        color = contentColor,
-      )
-      Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall,
-        color = contentColor,
-        maxLines = 1,
-      )
-    }
+    Text(
+      text = count.toString(),
+      style = MaterialTheme.typography.titleMedium,
+      fontWeight = FontWeight.Bold,
+      color = valueColor,
+    )
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
+    )
   }
+}
+
+private fun effectiveModuleSubtitle(
+  module: SchoolModule,
+  schoolType: SchoolType?,
+): String = if (module == SchoolModule.FINANCIAL_MANAGEMENT && schoolType == SchoolType.GOVERNMENT) {
+  "مالية عامة فقط — بدون أقساط أو فواتير دراسية"
+} else {
+  module.subtitleAr
 }
 
 @Composable
@@ -381,30 +339,28 @@ private fun ModuleDirectoryCard(
   category: ModuleCategory,
   allowed: Boolean,
   featuredWide: Boolean,
+  schoolType: SchoolType?,
   onClick: () -> Unit,
 ) {
   val implemented = spec.module.isImplementedInP21
   val palette = domainPaletteForCategory(category, IraqiThemeTokens.domainColors)
-  val isFinancial = spec.module == SchoolModule.FINANCIAL_MANAGEMENT
   val statusColors = IraqiThemeTokens.statusColors
-
-  val cardBorderColor = when {
-    !allowed -> MaterialTheme.colorScheme.outlineVariant
-    isFinancial -> palette.accent.copy(alpha = 0.28f)
-    else -> palette.accent.copy(alpha = 0.34f)
-  }
 
   TactileCard(
     onClick = if (implemented) onClick else null,
     enabled = implemented,
-    enableTactileDepth = allowed && !isFinancial,
+    enableTactileDepth = false,
     containerColor = when {
       !allowed -> MaterialTheme.colorScheme.surfaceContainerLow
-      featuredWide -> palette.softContainer.copy(alpha = 0.55f)
+      featuredWide -> palette.softContainer.copy(alpha = 0.4f)
       else -> MaterialTheme.colorScheme.surfaceContainerLowest
     },
-    borderColor = cardBorderColor,
-    lipColor = palette.softContainer,
+    borderColor = if (allowed) {
+      MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    } else {
+      Color.Transparent
+    },
+    lipColor = Color.Transparent,
     cornerRadius = if (featuredWide) AppRadii.domainCard else AppRadii.card,
     contentPadding = if (featuredWide) AppSpacing.lg else AppSpacing.cardPaddingCompact,
     modifier = Modifier
@@ -464,7 +420,7 @@ private fun ModuleDirectoryCard(
           )
         }
         Text(
-          text = spec.module.subtitleAr,
+          text = effectiveModuleSubtitle(spec.module, schoolType),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = if (featuredWide) 3 else 2,

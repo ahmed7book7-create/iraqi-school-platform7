@@ -5,12 +5,15 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.iraqischool.platform.core.model.SchoolRole
 import com.iraqischool.platform.local.data.repository.AttendanceRepository
+import com.iraqischool.platform.local.data.repository.BulkAttendanceEntry
+import com.iraqischool.platform.local.data.repository.BulkAttendanceResult
 import com.iraqischool.platform.local.data.repository.LocalRepositoryResult
 import com.iraqischool.platform.local.data.repository.SchoolAdminRepository
 import com.iraqischool.platform.local.data.repository.StudentManagementRepository
 import com.iraqischool.platform.local.model.AttendanceRecordModel
 import com.iraqischool.platform.local.model.AttendanceStats
 import com.iraqischool.platform.local.model.AttendanceStatus
+import com.iraqischool.platform.local.model.CalendarDateUtils
 import com.iraqischool.platform.local.model.GradeCalculator
 import com.iraqischool.platform.local.model.SectionModel
 import com.iraqischool.platform.local.model.StudentModel
@@ -35,6 +38,7 @@ data class AttendanceUiState(
   val schoolId: String = "",
   val activeRole: SchoolRole = SchoolRole.PRINCIPAL,
   val activeProfileId: String = "",
+  val todayIso: String = CalendarDateUtils.todayIsoFromEpochMs(System.currentTimeMillis()),
   val records: List<AttendanceRecordModel> = emptyList(),
   val sections: List<SectionModel> = emptyList(),
   val students: List<StudentModel> = emptyList(),
@@ -69,9 +73,10 @@ class AttendanceViewModel(
   private val schoolAdminRepo: SchoolAdminRepository,
   private val studentRepo: StudentManagementRepository,
   private val sessionManager: LocalSessionManager,
+  private val todayIsoProvider: () -> String = { CalendarDateUtils.todayIsoFromEpochMs(System.currentTimeMillis()) },
 ) : ViewModel() {
 
-  private val _uiState = MutableStateFlow(AttendanceUiState())
+  private val _uiState = MutableStateFlow(AttendanceUiState(todayIso = todayIsoProvider()))
   val uiState: StateFlow<AttendanceUiState> = _uiState.asStateFlow()
   private val mutationGuard = AtomicBoolean(false)
 
@@ -106,6 +111,7 @@ class AttendanceViewModel(
               schoolId = payload.session.activeSchoolId ?: "",
               activeRole = payload.session.activeRole,
               activeProfileId = payload.session.activeProfileId ?: "",
+              todayIso = todayIsoProvider(),
               records = attRes.data,
               sections = schoolSnap?.sections.orEmpty().filter { !it.isArchived },
               students = students,
@@ -116,6 +122,7 @@ class AttendanceViewModel(
               schoolId = payload.session.activeSchoolId ?: "",
               activeRole = payload.session.activeRole,
               activeProfileId = payload.session.activeProfileId ?: "",
+              todayIso = todayIsoProvider(),
               records = emptyList(),
               deniedMessageAr = attRes.decision.reasonAr,
             )
@@ -162,6 +169,47 @@ class AttendanceViewModel(
       status = status,
       note = note,
     )
+  }
+
+  fun recordAttendanceBatch(
+    sectionId: String,
+    dateIso: String,
+    entries: List<BulkAttendanceEntry>,
+    onSuccess: (BulkAttendanceResult) -> Unit = {},
+    onFailure: (String) -> Unit = {},
+  ) {
+    val state = _uiState.value
+    if (state.schoolId.isBlank()) return
+    launchSafeMutation(
+      operation = "attendance_record_batch",
+      inFlightGuard = mutationGuard,
+      successMessage = "تم حفظ جلسة الحضور الجماعي بنجاح.",
+      onSavingChanged = { saving -> _uiState.update { it.copy(isSaving = saving) } },
+      onBanner = { banner -> _uiState.update { it.copy(banner = banner) } },
+      onSuccess = { res ->
+        val msg = when {
+          res.insertedCount == 0 && res.skippedExistingCount > 0 ->
+            "جميع الطلاب المحددين (${res.skippedExistingCount}) مسجلون مسبقاً لهذا التاريخ ولم يُستبدل أي سجل."
+          res.skippedExistingCount > 0 ->
+            "تم حفظ حضور ${res.insertedCount} طالب وتُرك ${res.skippedExistingCount} سجل مسجل مسبقاً دون تعديل."
+          else ->
+            "تم حفظ جلسة الحضور الجماعي بنجاح (${res.insertedCount} طالب)."
+        }
+        val tone = if (res.insertedCount == 0 && res.skippedExistingCount > 0) FeedbackTone.INFO else FeedbackTone.SUCCESS
+        _uiState.update { it.copy(banner = UserFeedbackBanner(msg, tone)) }
+        onSuccess(res)
+      },
+      onFailure = onFailure,
+    ) {
+      attendanceRepo.recordAttendanceBatch(
+        schoolId = state.schoolId,
+        actorRole = state.activeRole,
+        actorProfileId = state.activeProfileId,
+        sectionId = sectionId,
+        attendanceDateIso = dateIso,
+        entries = entries,
+      )
+    }
   }
 
   fun updateRecord(

@@ -25,13 +25,15 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,6 +48,16 @@ import com.iraqischool.platform.local.model.ModuleAction
 import com.iraqischool.platform.local.model.SchoolModule
 import com.iraqischool.platform.local.ui.LocalFoundationUiState
 import com.iraqischool.platform.local.ui.SystemWorkspaceSection
+import com.iraqischool.platform.local.ui.audit.AuditAccessDeniedCard
+import com.iraqischool.platform.local.ui.audit.AuditAccessPolicy
+import com.iraqischool.platform.local.ui.audit.AuditCapNoticeCard
+import com.iraqischool.platform.local.ui.audit.AuditDisplayMapper
+import com.iraqischool.platform.local.ui.audit.AuditEntryDetailSheet
+import com.iraqischool.platform.local.ui.audit.AuditEntryDisplay
+import com.iraqischool.platform.local.ui.audit.AuditFilterCriteria
+import com.iraqischool.platform.local.ui.audit.AuditFilterPanel
+import com.iraqischool.platform.local.ui.audit.AuditSector
+import com.iraqischool.platform.local.ui.audit.AuditSummaryStrip
 import com.iraqischool.platform.ui.components.AppIcons
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
 import com.iraqischool.platform.ui.components.SectionHeader
@@ -59,7 +71,7 @@ import com.iraqischool.platform.ui.theme.AppSpacing
  * Phase C3 separated System workspace.
  *
  * Strictly isolates four concerns into dedicated single-purpose tabs:
- * 1. [SystemWorkspaceSection.AUDIT_LOG] — Local audit trail only (no diagnostics, no settings).
+ * 1. [SystemWorkspaceSection.AUDIT_LOG] — Central Audit & Accountability center (authorized roles only).
  * 2. [SystemWorkspaceSection.LOCAL_ROLES] — Local role & teacher profile switcher only.
  * 3. [SystemWorkspaceSection.APPEARANCE] — Calm Mode & display preferences only.
  * 4. [SystemWorkspaceSection.DIAGNOSTICS] — RBAC guard checks, technical DB diagnostics, legacy cloud link,
@@ -79,24 +91,80 @@ fun LocalAuditSystemTab(
   onToggleCalmMode: (Boolean) -> Unit = {},
   selectedSection: SystemWorkspaceSection? = null,
   onSelectSection: ((SystemWorkspaceSection) -> Unit)? = null,
+  showDeveloperTools: Boolean = false,
 ) {
-  var localSection by rememberSaveable { mutableStateOf(SystemWorkspaceSection.AUDIT_LOG) }
+  val activeRole = state.activeSession.activeRole
+  val canViewAuditLog = AuditAccessPolicy.canViewSchoolAuditLog(activeRole)
+  val visibleSections = remember(canViewAuditLog) {
+    if (canViewAuditLog) {
+      SystemWorkspaceSection.entries
+    } else {
+      SystemWorkspaceSection.entries.filter { it != SystemWorkspaceSection.AUDIT_LOG }
+    }
+  }
+  val defaultSection = if (canViewAuditLog) SystemWorkspaceSection.AUDIT_LOG else SystemWorkspaceSection.LOCAL_ROLES
+  var localSection by rememberSaveable { mutableStateOf(defaultSection) }
   val activeSection = selectedSection ?: localSection
   val selectSection: (SystemWorkspaceSection) -> Unit = { target ->
-    if (onSelectSection != null) onSelectSection(target) else localSection = target
+    val safeTarget = if (target == SystemWorkspaceSection.AUDIT_LOG && !canViewAuditLog) {
+      SystemWorkspaceSection.LOCAL_ROLES
+    } else {
+      target
+    }
+    if (onSelectSection != null) onSelectSection(safeTarget) else localSection = safeTarget
   }
   var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+
+  // Local audit center state (operates strictly on the loaded capped list).
+  var filterCriteria by remember { mutableStateOf(AuditFilterCriteria()) }
+  var selectedAuditDetail by remember { mutableStateOf<AuditEntryDisplay?>(null) }
+  val nowSnapshotMs = remember(state.auditLogs) { System.currentTimeMillis() }
+  val displayAuditItems = remember(state.auditLogs, state.roleProfiles, nowSnapshotMs) {
+    if (canViewAuditLog) {
+      AuditDisplayMapper.toDisplayModels(
+        entries = state.auditLogs,
+        profiles = state.roleProfiles,
+        nowEpochMs = nowSnapshotMs,
+      )
+    } else {
+      emptyList()
+    }
+  }
+  val availableSectors = remember(displayAuditItems) {
+    val present = displayAuditItems.map { it.sector }.toSet()
+    AuditSector.entries.filter { it in present }
+  }
+  val filteredAuditItems by remember(displayAuditItems, filterCriteria, nowSnapshotMs) {
+    derivedStateOf {
+      AuditDisplayMapper.filter(displayAuditItems, filterCriteria, nowSnapshotMs)
+    }
+  }
+  val allowedLoadedCount = remember(displayAuditItems) { displayAuditItems.count { it.entry.allowed } }
+  val deniedLoadedCount = remember(displayAuditItems) { displayAuditItems.count { !it.entry.allowed } }
+  val totalRealAuditCount = remember(state.totalAuditLogsCount, state.auditLogs.size, canViewAuditLog) {
+    if (!canViewAuditLog) 0 else maxOf(state.totalAuditLogsCount, state.auditLogs.size)
+  }
+
+  if (canViewAuditLog && selectedAuditDetail != null) {
+    AuditEntryDetailSheet(
+      item = selectedAuditDetail!!,
+      onDismiss = { selectedAuditDetail = null },
+    )
+  }
+
+  val selectedTabIndex = visibleSections.indexOf(activeSection).coerceAtLeast(0)
 
   Column(
     modifier = Modifier
       .fillMaxSize()
       .widthIn(max = AppComponentSizes.contentMaxWidth),
   ) {
-    SecondaryTabRow(
-      selectedTabIndex = activeSection.ordinal,
+    SecondaryScrollableTabRow(
+      selectedTabIndex = selectedTabIndex,
+      edgePadding = AppSpacing.screenHorizontal,
       modifier = Modifier.testTag("system_sections_tab_row"),
     ) {
-      SystemWorkspaceSection.entries.forEach { section ->
+      visibleSections.forEach { section ->
         Tab(
           selected = activeSection == section,
           onClick = { selectSection(section) },
@@ -130,20 +198,70 @@ fun LocalAuditSystemTab(
         SystemWorkspaceSection.AUDIT_LOG -> {
           item {
             SectionHeader(
-              title = "سجل النشاط المحلي (${state.auditLogs.size})",
-              subtitle = "سجل مستقل يحفظ العمليات وفحوصات الصلاحيات داخل الجهاز، مفصول عن أدوات التشخيص.",
+              title = "مركز التدقيق والمساءلة",
+              subtitle = "يعرض سجل النشاط المحلي على هذا الجهاز بوضوح، بما في ذلك العمليات المسموحة والمحاولات المرفوضة.",
             )
           }
-          if (state.auditLogs.isEmpty()) {
+
+          if (!canViewAuditLog) {
             item {
-              StandardEmptyState(
-                title = "لا توجد أنشطة مسجلة حتى الآن.",
-                description = "ستظهر هنا عمليات التعديل وفحص الصلاحيات فور تنفيذها.",
-              )
+              AuditAccessDeniedCard(currentRole = activeRole)
             }
           } else {
-            items(state.auditLogs, key = { it.id }) { entry ->
-              LocalAuditLogRow(entry)
+            item {
+              AuditSummaryStrip(
+                totalCount = totalRealAuditCount,
+                loadedCount = state.auditLogs.size,
+                allowedCount = allowedLoadedCount,
+                deniedCount = deniedLoadedCount,
+              )
+            }
+
+            if (state.auditLogs.isNotEmpty()) {
+              item {
+                AuditFilterPanel(
+                  criteria = filterCriteria,
+                  availableSectors = availableSectors,
+                  onCriteriaChange = { filterCriteria = it },
+                  onClearFilters = { filterCriteria = AuditFilterCriteria() },
+                )
+              }
+            }
+
+            item {
+              AuditCapNoticeCard(
+                totalCount = totalRealAuditCount,
+                loadedCount = state.auditLogs.size,
+                filteredCount = filteredAuditItems.size,
+                hasActiveFilter = filterCriteria.hasActiveFilter,
+              )
+            }
+
+            when {
+              state.auditLogs.isEmpty() -> {
+                item {
+                  StandardEmptyState(
+                    title = "لا توجد أنشطة مسجلة حتى الآن.",
+                    description = "ستظهر هنا عمليات التعديل وفحص الصلاحيات فور تنفيذها.",
+                  )
+                }
+              }
+              filteredAuditItems.isEmpty() -> {
+                item {
+                  StandardEmptyState(
+                    title = "لا توجد نتائج مطابقة للفلاتر الحالية.",
+                    description = "جرّب تعديل كلمة البحث أو مسح الفلاتر لعرض جميع السجلات المحمّلة.",
+                  )
+                }
+              }
+              else -> {
+                items(filteredAuditItems, key = { it.entry.id }) { item ->
+                  LocalAuditLogRow(
+                    item = item,
+                    onClick = { selectedAuditDetail = item },
+                  )
+                }
+              }
             }
           }
         }
@@ -152,7 +270,7 @@ fun LocalAuditSystemTab(
           item {
             SectionHeader(
               title = "تبديل الدور المحلي",
-              subtitle = "أداة منفصلة عن الإعدادات التشغيلية؛ تبديل الدور يغيّر صلاحيات الجلسة المحلية فقط دون مسح البيانات.",
+              subtitle = "غيّر الدور النشط لاستعراض الواجهات والصلاحيات الخاصة بكل مستخدم دون التأثير على البيانات.",
             )
           }
           item {
@@ -171,7 +289,7 @@ fun LocalAuditSystemTab(
           item {
             SectionHeader(
               title = "المظهر والتفضيلات",
-              subtitle = "تفضيلات بصرية شخصية مفصولة عن إدارة المدرسة وصلاحيات الأدوار.",
+              subtitle = "خصّص تجربة العرض البصري بما يناسب راحتك.",
             )
           }
           item {
@@ -186,7 +304,7 @@ fun LocalAuditSystemTab(
           item {
             SectionHeader(
               title = "أدوات التشخيص والفحص",
-              subtitle = "فحوصات الصلاحيات والمعلومات التقنية منفصلة عن سجل التدقيق وتفضيلات المظهر.",
+              subtitle = "فحوصات التحقق من الصلاحيات والمعلومات التشغيلية للنظام.",
             )
           }
 
@@ -288,66 +406,68 @@ fun LocalAuditSystemTab(
             }
           }
 
-          item {
-            OutlinedButton(
-              onClick = onOpenLegacyCloudFlow,
-              modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = AppComponentSizes.minTouchTarget)
-                .testTag("open_legacy_cloud_flow_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Outlined.CloudQueue,
-                contentDescription = null,
-                modifier = Modifier.size(AppComponentSizes.iconMd),
-              )
-              Spacer(Modifier.width(AppSpacing.sm))
-              Text("فتح شاشات الوضع السحابي السابقة")
-            }
-          }
-
-          item {
-            Surface(
-              color = MaterialTheme.colorScheme.surfaceContainerLow,
-              shape = MaterialTheme.shapes.medium,
-              border = BorderStroke(AppBorderWidth.hairline, MaterialTheme.colorScheme.outlineVariant),
-              modifier = Modifier
-                .fillMaxWidth()
-                .clickable { showDiagnostics = !showDiagnostics }
-                .testTag("system_diagnostics_toggle"),
-            ) {
-              Column(
-                modifier = Modifier.padding(AppSpacing.cardPaddingCompact),
-                verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+          if (showDeveloperTools) {
+            item {
+              OutlinedButton(
+                onClick = onOpenLegacyCloudFlow,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .heightIn(min = AppComponentSizes.minTouchTarget)
+                  .testTag("open_legacy_cloud_flow_button"),
               ) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.SpaceBetween,
+                Icon(
+                  imageVector = Icons.Outlined.CloudQueue,
+                  contentDescription = null,
+                  modifier = Modifier.size(AppComponentSizes.iconMd),
+                )
+                Spacer(Modifier.width(AppSpacing.sm))
+                Text("فتح شاشات الوضع السحابي السابقة")
+              }
+            }
+
+            item {
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(AppBorderWidth.hairline, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clickable { showDiagnostics = !showDiagnostics }
+                  .testTag("system_diagnostics_toggle"),
+              ) {
+                Column(
+                  modifier = Modifier.padding(AppSpacing.cardPaddingCompact),
+                  verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
                 ) {
-                  Text(
-                    text = "تفاصيل تقنية وتشخيصية (للمراجعة الهندسية)",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                  )
-                  Icon(
-                    imageVector = if (showDiagnostics) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = if (showDiagnostics) "إخفاء التفاصيل التقنية" else "عرض التفاصيل التقنية",
-                  )
-                }
-                AnimatedVisibility(visible = showDiagnostics) {
-                  SecurityNoticeCard(
-                    icon = AppIcons.security,
-                    text = buildString {
-                      append("قاعدة المدرسة: ${LocalSchoolDatabase.DATABASE_NAME} (الإصدار ${LocalSchoolDatabase.SCHEMA_VERSION}، exportSchema = true، MIGRATION_1_2 وMIGRATION_2_3 وMIGRATION_3_4 وMIGRATION_4_5 وMIGRATION_5_6 وMIGRATION_6_7 وMIGRATION_7_8، بدون fallbackToDestructiveMigration).\n")
-                      append("منفصلة تماماً عن DraftDatabase ومسارات المسح التلقائي.\n")
-                      state.seedStatus?.let {
-                        append("معرّف التهيئة: ${it.seedKey} (نسخة ${it.seedRevision}) — ")
-                        append(if (state.lastSeedInsertedNow) "أُنشئت في هذا التشغيل" else "موجودة مسبقاً دون تكرار")
-                      }
-                    },
-                  )
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                  ) {
+                    Text(
+                      text = "تفاصيل تقنية وتشخيصية (للمراجعة الهندسية)",
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.SemiBold,
+                      modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                      imageVector = if (showDiagnostics) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                      contentDescription = if (showDiagnostics) "إخفاء التفاصيل التقنية" else "عرض التفاصيل التقنية",
+                    )
+                  }
+                  AnimatedVisibility(visible = showDiagnostics) {
+                    SecurityNoticeCard(
+                      icon = AppIcons.security,
+                      text = buildString {
+                        append("قاعدة المدرسة: ${LocalSchoolDatabase.DATABASE_NAME} (الإصدار ${LocalSchoolDatabase.SCHEMA_VERSION}، exportSchema = true، MIGRATION_1_2 إلى MIGRATION_8_9، بدون fallbackToDestructiveMigration).\n")
+                        append("منفصلة تماماً عن DraftDatabase ومسارات المسح التلقائي.\n")
+                        state.seedStatus?.let {
+                          append("معرّف التهيئة: ${it.seedKey} (نسخة ${it.seedRevision}) — ")
+                          append(if (state.lastSeedInsertedNow) "أُنشئت في هذا التشغيل" else "موجودة مسبقاً دون تكرار")
+                        }
+                      },
+                    )
+                  }
                 }
               }
             }

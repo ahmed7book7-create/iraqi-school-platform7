@@ -54,7 +54,11 @@ import com.iraqischool.platform.local.model.TasksEventsMetrics
 import com.iraqischool.platform.local.model.TeacherMetrics
 import com.iraqischool.platform.local.model.VoucherStatus
 import com.iraqischool.platform.local.model.VoucherType
+import com.iraqischool.platform.local.data.analytics.HierarchicalAcademicAnalyticsCalculator
+import com.iraqischool.platform.local.model.HierarchicalAcademicAnalyticsSnapshot
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
+import com.iraqischool.platform.local.security.TeacherScope
+import com.iraqischool.platform.local.security.TeacherScopeResolver
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
@@ -84,6 +88,7 @@ class AnalyticsDataQualityRepository(
   private val toolsDao: EducationalToolsDao,
   private val officeDao: DigitalOfficeDao,
   private val todayIsoProvider: () -> String = { CalendarDateUtils.todayIsoFromEpochMs(System.currentTimeMillis()) },
+  private val teacherScopeResolver: TeacherScopeResolver = TeacherScopeResolver(schoolDao, teacherDao),
 ) : AnalyticsDataQualityRepositoryContract {
 
   fun observeAnalytics(
@@ -148,11 +153,12 @@ class AnalyticsDataQualityRepository(
     }
 
     val finFlow = combine(
+      schoolDao.observeSchoolById(schoolId),
       if (allowFinance) financeDao.observeCategories(schoolId) else flowOf(emptyList()),
       if (allowFinance) financeDao.observeInvoices(schoolId) else flowOf(emptyList()),
       if (allowFinance) financeDao.observeVouchers(schoolId) else flowOf(emptyList()),
-    ) { cats, invs, vchs ->
-      FinancePart(cats, invs, vchs)
+    ) { schoolEntity, cats, invs, vchs ->
+      FinancePart(schoolEntity?.schoolType, cats, invs, vchs)
     }
 
     val eduFlow = combine(
@@ -164,6 +170,7 @@ class AnalyticsDataQualityRepository(
     }
 
     return combine(coreFlow, academicFlow, opsFlow, finFlow, eduFlow) { core, acad, ops, fin, edu ->
+      val resolvedCaps = com.iraqischool.platform.local.security.SchoolTypePolicy.resolveRestrictive(fin.schoolTypeRaw)
       val today = todayIsoProvider()
       val issues = mutableListOf<DataQualityIssue>()
       var demoCount = 0
@@ -401,8 +408,15 @@ class AnalyticsDataQualityRepository(
 
       // 7. Financial Management (strictly PRINCIPAL only inside Analytics!)
       val finMetrics = if (allowFinance) {
-        fin.invoices.forEach { tally(it.isDemoData) }
-        fin.vouchers.forEach { tally(it.isDemoData) }
+        val includeTuition = resolvedCaps.tuitionReportsEnabled
+        if (includeTuition) {
+          fin.invoices.forEach { tally(it.isDemoData) }
+        }
+        val tuitionCatIds = if (includeTuition) emptySet()
+        else fin.categories.filter { it.categoryType == FinanceCategoryType.TUITION_FEE.name }.map { it.id }.toSet()
+        val scopedVouchers = if (includeTuition) fin.vouchers
+        else fin.vouchers.filter { it.invoiceId == null && it.categoryId !in tuitionCatIds }
+        scopedVouchers.forEach { tally(it.isDemoData) }
         val catModels = fin.categories.map { c ->
           FinanceCategoryModel(
             c.id, c.schoolId, c.code, c.nameAr,
@@ -414,17 +428,21 @@ class AnalyticsDataQualityRepository(
           .filter { it.invoiceId != null && it.voucherType == VoucherType.RECEIPT.name && it.status == VoucherStatus.POSTED.name }
           .groupBy { it.invoiceId!! }
           .mapValues { (_, list) -> list.fold(0L) { acc, v -> acc + v.amountIqd } }
-        val invModels = fin.invoices.map { i ->
-          val paid = paidByInv[i.id] ?: 0L
-          StudentInvoiceModel(
-            i.id, i.schoolId, i.academicYearId, "", i.studentId, "", "", i.categoryId, "",
-            i.invoiceNumber, i.title, i.dueDateIso, i.grossAmountIqd, i.discountIqd, i.netAmountIqd,
-            paid, (i.netAmountIqd - paid).coerceAtLeast(0L),
-            runCatching { InvoiceStatus.valueOf(i.status) }.getOrDefault(InvoiceStatus.UNPAID),
-            i.cancelReasonAr, i.isArchived, i.isDemoData,
-          )
+        val invModels = if (includeTuition) {
+          fin.invoices.map { i ->
+            val paid = paidByInv[i.id] ?: 0L
+            StudentInvoiceModel(
+              i.id, i.schoolId, i.academicYearId, "", i.studentId, "", "", i.categoryId, "",
+              i.invoiceNumber, i.title, i.dueDateIso, i.grossAmountIqd, i.discountIqd, i.netAmountIqd,
+              paid, (i.netAmountIqd - paid).coerceAtLeast(0L),
+              runCatching { InvoiceStatus.valueOf(i.status) }.getOrDefault(InvoiceStatus.UNPAID),
+              i.cancelReasonAr, i.isArchived, i.isDemoData,
+            )
+          }
+        } else {
+          emptyList()
         }
-        val vchModels = fin.vouchers.map { v ->
+        val vchModels = scopedVouchers.map { v ->
           FinancialVoucherModel(
             v.id, v.schoolId, v.academicYearId, "", v.voucherNumber,
             runCatching { VoucherType.valueOf(v.voucherType) }.getOrDefault(VoucherType.RECEIPT),
@@ -437,20 +455,22 @@ class AnalyticsDataQualityRepository(
             v.isDemoData,
           )
         }
-        val overdueInvoices = invModels.count {
-          !it.isArchived && it.remainingIqd > 0L && it.status != InvoiceStatus.CANCELLED && it.dueDateIso < today
+        if (includeTuition) {
+          val overdueInvoices = invModels.count {
+            !it.isArchived && it.remainingIqd > 0L && it.status != InvoiceStatus.CANCELLED && it.dueDateIso < today
+          }
+          if (overdueInvoices > 0) {
+            issues += DataQualityIssue(
+              id = "dq_finance_overdue_invoices",
+              sourceModule = SchoolModule.FINANCIAL_MANAGEMENT,
+              severity = DataQualitySeverity.CRITICAL,
+              titleAr = "فواتير أقساط متأخرة السداد",
+              detailAr = "يوجد $overdueInvoices فاتورة مستحقة لم تُسدد بالكامل وتجاوزت تاريخ الاستحقاق.",
+              count = overdueInvoices,
+            )
+          }
         }
-        if (overdueInvoices > 0) {
-          issues += DataQualityIssue(
-            id = "dq_finance_overdue_invoices",
-            sourceModule = SchoolModule.FINANCIAL_MANAGEMENT,
-            severity = DataQualitySeverity.CRITICAL,
-            titleAr = "فواتير أقساط متأخرة السداد",
-            detailAr = "يوجد $overdueInvoices فاتورة مستحقة لم تُسدد بالكامل وتجاوزت تاريخ الاستحقاق.",
-            count = overdueInvoices,
-          )
-        }
-        IqdMoneyUtils.computeReport(catModels, invModels, vchModels)
+        IqdMoneyUtils.computeReport(catModels, invModels, vchModels, includeTuitionMetrics = includeTuition)
       } else null
 
       // 8. Educational Tools (strictly omitted for TECH_ADMIN)
@@ -527,6 +547,167 @@ class AnalyticsDataQualityRepository(
           demoRecordsCount = demoCount,
           operationalRecordsCount = operationalCount,
           restrictedModuleTitlesAr = restrictedTitles,
+          schoolType = resolvedCaps.schoolType,
+          tuitionReportsEnabled = resolvedCaps.tuitionReportsEnabled,
+        ),
+      )
+    }
+  }
+
+  /**
+   * Phase 3A — Hierarchical Academic Analytics for Section 10 (`ANALYTICS_DATA_QUALITY`).
+   *
+   * Strictly enforces unchanged [LocalPermissionPolicy]:
+   * - Requires `ANALYTICS_DATA_QUALITY VIEW` (`PRINCIPAL`, `VICE_PRINCIPAL`, `TECH_ADMIN`).
+   * - `ADMIN_STAFF`, `ACCOUNTANT`, and `TEACHER` are denied here.
+   * - `TECH_ADMIN` receives structure/teacher metadata only (ZERO students, attendance, or grades).
+   */
+  fun observeHierarchicalAcademicAnalytics(
+    schoolId: String,
+    actorRole: SchoolRole,
+    actorProfileId: String? = null,
+    selectedAcademicYearId: String? = null,
+  ): Flow<LocalRepositoryResult<HierarchicalAcademicAnalyticsSnapshot>> {
+    val decision = LocalPermissionPolicy.evaluate(actorRole, SchoolModule.ANALYTICS_DATA_QUALITY, ModuleAction.VIEW)
+    if (decision is LocalAccessDecision.Denied) {
+      return flowOf(LocalRepositoryResult.Denied(decision))
+    }
+
+    val allowSchool = LocalPermissionPolicy.canViewModule(actorRole, SchoolModule.SCHOOL_MANAGEMENT)
+    val allowTeachers = LocalPermissionPolicy.canViewModule(actorRole, SchoolModule.TEACHER_MANAGEMENT)
+    val allowStudents = LocalPermissionPolicy.canViewModule(actorRole, SchoolModule.STUDENT_MANAGEMENT)
+    val allowAttendance = LocalPermissionPolicy.canViewModule(actorRole, SchoolModule.ATTENDANCE_ABSENCE)
+    val allowGrades = LocalPermissionPolicy.canViewModule(actorRole, SchoolModule.GRADES_EXAMS)
+
+    val coreFlow = combine(
+      if (allowSchool) schoolDao.observeAcademicYears(schoolId) else flowOf(emptyList()),
+      if (allowSchool) structureDao.observeGradeLevels(schoolId) else flowOf(emptyList()),
+      if (allowSchool) structureDao.observeSections(schoolId) else flowOf(emptyList()),
+      if (allowSchool) structureDao.observeSubjects(schoolId) else flowOf(emptyList()),
+      if (allowTeachers) teacherDao.observeTeachers(schoolId) else flowOf(emptyList()),
+    ) { years, grades, sections, subjects, teachers ->
+      CorePart(years, grades, sections, subjects, teachers)
+    }
+
+    val academicFlow = combine(
+      if (allowTeachers) teacherDao.observeAssignments(schoolId) else flowOf(emptyList()),
+      if (allowStudents) studentDao.observeStudents(schoolId) else flowOf(emptyList()),
+      if (allowAttendance) attendanceDao.observeAttendanceRecords(schoolId) else flowOf(emptyList()),
+      if (allowGrades) gradesDao.observeExams(schoolId) else flowOf(emptyList()),
+      if (allowGrades) gradesDao.observeAllGrades(schoolId) else flowOf(emptyList()),
+    ) { assignments, students, attendance, exams, grades ->
+      AcademicPart(assignments, students, attendance, exams, grades)
+    }
+
+    return combine(coreFlow, academicFlow) { core, acad ->
+      LocalRepositoryResult.Success(
+        HierarchicalAcademicAnalyticsCalculator.compute(
+          years = core.years,
+          selectedYearId = selectedAcademicYearId,
+          grades = core.grades,
+          sections = core.sections,
+          subjects = core.subjects,
+          teachers = core.teachers,
+          assignments = acad.assignments,
+          students = acad.students,
+          attendanceRecords = acad.attendance,
+          exams = acad.exams,
+          gradeEntries = acad.grades,
+          teacherScope = null,
+          allowStudents = allowStudents,
+          allowAttendance = allowAttendance,
+          allowGrades = allowGrades,
+          allowTeachers = allowTeachers,
+        ),
+      )
+    }
+  }
+
+  /**
+   * Phase 3A — Strictly scoped Teacher academic summary built from modules the Teacher IS
+   * authorized to view (`SCHOOL_MANAGEMENT`, `STUDENT_MANAGEMENT`, `ATTENDANCE_ABSENCE`,
+   * `GRADES_EXAMS`) without granting access to `ANALYTICS_DATA_QUALITY`.
+   *
+   * Enforces fail-closed [TeacherScopeResolver]:
+   * - Unlinked, archived, transferred, or missing-profile teachers are denied immediately.
+   * - Returns ONLY the teacher's assigned sections, assigned subjects, and current academic year.
+   * - ZERO school-wide totals and ZERO other teachers' data.
+   */
+  fun observeTeacherScopedAcademicAnalytics(
+    schoolId: String,
+    actorRole: SchoolRole,
+    actorProfileId: String?,
+  ): Flow<LocalRepositoryResult<HierarchicalAcademicAnalyticsSnapshot>> {
+    if (actorRole != SchoolRole.TEACHER) {
+      val denied = LocalAccessDecision.Denied(
+        role = actorRole,
+        module = SchoolModule.GRADES_EXAMS,
+        action = ModuleAction.VIEW,
+        reasonAr = "هذا المسار مخصص لملخص المعلم ضمن شعبه ومواده المسندة فقط.",
+      )
+      return flowOf(LocalRepositoryResult.Denied(denied))
+    }
+
+    val allowStudents = LocalPermissionPolicy.canViewModule(actorRole, SchoolModule.STUDENT_MANAGEMENT)
+    val allowAttendance = LocalPermissionPolicy.canViewModule(actorRole, SchoolModule.ATTENDANCE_ABSENCE)
+    val allowGrades = LocalPermissionPolicy.canViewModule(actorRole, SchoolModule.GRADES_EXAMS)
+    val scopeFlow = teacherScopeResolver.observeScope(schoolId, actorRole, actorProfileId)
+
+    val coreFlow = combine(
+      schoolDao.observeAcademicYears(schoolId),
+      structureDao.observeGradeLevels(schoolId),
+      structureDao.observeSections(schoolId),
+      structureDao.observeSubjects(schoolId),
+      teacherDao.observeTeachers(schoolId),
+    ) { years, grades, sections, subjects, teachers ->
+      CorePart(years, grades, sections, subjects, teachers)
+    }
+
+    val academicFlow = combine(
+      teacherDao.observeAssignments(schoolId),
+      if (allowStudents) studentDao.observeStudents(schoolId) else flowOf(emptyList()),
+      if (allowAttendance) attendanceDao.observeAttendanceRecords(schoolId) else flowOf(emptyList()),
+      if (allowGrades) gradesDao.observeExams(schoolId) else flowOf(emptyList()),
+      if (allowGrades) gradesDao.observeAllGrades(schoolId) else flowOf(emptyList()),
+    ) { assignments, students, attendance, exams, grades ->
+      AcademicPart(assignments, students, attendance, exams, grades)
+    }
+
+    return combine(scopeFlow, coreFlow, academicFlow) { scope, core, acad ->
+      if (scope is TeacherScope.EmptyBlockedScope) {
+        return@combine LocalRepositoryResult.Denied(
+          TeacherScopeResolver.toDenied(SchoolModule.GRADES_EXAMS, ModuleAction.VIEW, scope),
+        )
+      }
+      if (scope !is TeacherScope.Scoped) {
+        return@combine LocalRepositoryResult.Denied(
+          LocalAccessDecision.Denied(
+            role = actorRole,
+            module = SchoolModule.GRADES_EXAMS,
+            action = ModuleAction.VIEW,
+            reasonAr = "تعذّر تحديد نطاق المعلم بشكل موثوق.",
+          ),
+        )
+      }
+
+      LocalRepositoryResult.Success(
+        HierarchicalAcademicAnalyticsCalculator.compute(
+          years = core.years,
+          selectedYearId = scope.academicYearId,
+          grades = core.grades,
+          sections = core.sections,
+          subjects = core.subjects,
+          teachers = core.teachers,
+          assignments = acad.assignments,
+          students = acad.students,
+          attendanceRecords = acad.attendance,
+          exams = acad.exams,
+          gradeEntries = acad.grades,
+          teacherScope = scope,
+          allowStudents = allowStudents,
+          allowAttendance = allowAttendance,
+          allowGrades = allowGrades,
+          allowTeachers = true,
         ),
       )
     }
@@ -556,6 +737,7 @@ class AnalyticsDataQualityRepository(
   )
 
   private data class FinancePart(
+    val schoolTypeRaw: String?,
     val categories: List<LocalFinanceCategoryEntity>,
     val invoices: List<LocalStudentInvoiceEntity>,
     val vouchers: List<LocalFinancialVoucherEntity>,

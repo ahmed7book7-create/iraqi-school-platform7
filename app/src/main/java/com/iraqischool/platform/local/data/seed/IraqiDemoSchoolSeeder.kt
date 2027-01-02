@@ -31,7 +31,10 @@ class IraqiDemoSchoolSeeder(
 ) {
   private val seedMutex = Mutex()
 
-  suspend fun ensureSeeded(): SeedExecutionResult = seedMutex.withLock {
+  suspend fun ensureSeeded(
+    schoolType: com.iraqischool.platform.local.model.SchoolType = com.iraqischool.platform.local.model.SchoolType.PRIVATE,
+    lockSchoolType: Boolean = true,
+  ): SeedExecutionResult = seedMutex.withLock {
     val now = nowEpochMsProvider()
     val seedMeta = LocalSeedMetadataEntity(
       seedKey = SEED_KEY_V1,
@@ -52,13 +55,17 @@ class IraqiDemoSchoolSeeder(
       seedVersion = SEED_REVISION,
       createdAtEpochMs = now,
       updatedAtEpochMs = now,
+      schoolType = schoolType.name,
+      schoolTypeLocked = lockSchoolType,
+      schoolTypeConfiguredAtEpochMs = if (lockSchoolType) now else null,
     )
+    val yearWindow = DemoSeedDates.currentIraqiAcademicYear(DemoSeedDates.todayIso(now))
     val academicYear = LocalAcademicYearEntity(
       id = DEMO_YEAR_ID,
       schoolId = DEMO_SCHOOL_ID,
-      label = "2025-2026",
-      startDateIso = "2025-09-21",
-      endDateIso = "2026-06-15",
+      label = yearWindow.label,
+      startDateIso = yearWindow.startDateIso,
+      endDateIso = yearWindow.endDateIso,
       isCurrent = true,
       isArchived = false,
       createdAtEpochMs = now,
@@ -166,5 +173,7 @@ class IraqiDemoSchoolSeeder(
     const val DEMO_SCHOOL_CODE = "IRQ-DEMO-001"
     const val DEMO_YEAR_ID = "year_demo_2025_2026"
     const val PRINCIPAL_PROFILE_ID = "profile_demo_principal"
+    const val VICE_PRINCIPAL_PROFILE_ID = "profile_demo_vice_principal"
+    const val TEACHER_PROFILE_ID = "profile_demo_teacher"
   }
 }

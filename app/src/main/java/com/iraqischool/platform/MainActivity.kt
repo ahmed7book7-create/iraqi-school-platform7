@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -18,6 +19,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import com.iraqischool.platform.local.model.SchoolModule
+import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.LocalAppContainer
 import com.iraqischool.platform.local.ui.LocalFoundationViewModel
 import com.iraqischool.platform.local.ui.rememberLocalAppRouterState
@@ -35,6 +37,8 @@ import com.iraqischool.platform.local.ui.education.EducationalToolsViewModel
 import com.iraqischool.platform.local.ui.finance.FinancialScreen
 import com.iraqischool.platform.local.ui.finance.FinancialTab
 import com.iraqischool.platform.local.ui.finance.FinancialViewModel
+import com.iraqischool.platform.local.ui.finance.StudentFinancialStatementScreen
+import com.iraqischool.platform.local.ui.finance.StudentFinancialStatementViewModel
 import com.iraqischool.platform.local.ui.grades.GradesExamsScreen
 import com.iraqischool.platform.local.ui.grades.GradesExamsViewModel
 import com.iraqischool.platform.local.ui.office.DigitalOfficeScreen
@@ -49,9 +53,13 @@ import com.iraqischool.platform.local.ui.students.StudentManagementScreen
 import com.iraqischool.platform.local.ui.students.StudentManagementViewModel
 import com.iraqischool.platform.local.ui.teachers.TeacherManagementScreen
 import com.iraqischool.platform.local.ui.teachers.TeacherManagementViewModel
+import com.iraqischool.platform.local.ui.workspace.GradeWorkspaceScreen
+import com.iraqischool.platform.local.ui.workspace.GradeWorkspaceViewModel
+import com.iraqischool.platform.local.ui.workspace.SectionWorkspaceScreen
 import com.iraqischool.platform.ui.AppContainer
 import com.iraqischool.platform.ui.IraqiSchoolAppNav
 import com.iraqischool.platform.ui.MainViewModel
+import com.iraqischool.platform.ui.components.LocalModeDisclosureText
 import com.iraqischool.platform.ui.theme.IraqiSchoolPlatformTheme
 
 class MainActivity : ComponentActivity() {
@@ -75,17 +83,130 @@ class MainActivity : ComponentActivity() {
             )
             IraqiSchoolAppNav(viewModel = mainViewModel)
           } else {
-            val activeRequest = router.activeModuleRequest
-            val activeModule = activeRequest?.module
-            when (activeModule) {
-              SchoolModule.SCHOOL_MANAGEMENT -> {
-                val vm: SchoolAdminViewModel = viewModel(factory = SchoolAdminViewModel.Factory(localContainer))
-                val state by vm.uiState.collectAsStateWithLifecycle()
-                SchoolAdminScreen(
-                  state = state,
-                  onBackClick = { router.navigateBack() },
-                  viewModel = vm,
+            CompositionLocalProvider(
+              LocalModeDisclosureText provides LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR,
+            ) {
+              val activeRequest = router.activeModuleRequest
+              val activeModule = activeRequest?.module
+              var selectedProfileStudentId by rememberSaveable { mutableStateOf<String?>(null) }
+              var selectedProfileYearId by rememberSaveable { mutableStateOf<String?>(null) }
+              var selectedFinanceStudentId by rememberSaveable { mutableStateOf<String?>(null) }
+              var showGradeWorkspace by rememberSaveable { mutableStateOf(false) }
+              var workspaceGradeId by rememberSaveable { mutableStateOf<String?>(null) }
+              var workspaceSectionId by rememberSaveable { mutableStateOf<String?>(null) }
+              LaunchedEffect(activeRequest) {
+                selectedProfileStudentId = null
+                selectedProfileYearId = null
+                selectedFinanceStudentId = null
+                if (activeRequest == null) {
+                  showGradeWorkspace = false
+                  workspaceGradeId = null
+                  workspaceSectionId = null
+                }
+              }
+              val financeStudentId = selectedFinanceStudentId
+              val profileId = selectedProfileStudentId
+              if (financeStudentId != null) {
+                val stmtVm: StudentFinancialStatementViewModel = viewModel(
+                  key = "student_finance_${financeStudentId}",
+                  factory = StudentFinancialStatementViewModel.Factory(
+                    container = localContainer,
+                    studentId = financeStudentId,
+                  ),
                 )
+                val stmtState by stmtVm.uiState.collectAsStateWithLifecycle()
+                StudentFinancialStatementScreen(
+                  state = stmtState,
+                  onBackClick = { selectedFinanceStudentId = null },
+                  viewModel = stmtVm,
+                )
+              } else if (profileId != null) {
+                val profileVm: StudentAcademicProfileViewModel = viewModel(
+                  key = "student_profile_${profileId}_${selectedProfileYearId.orEmpty()}",
+                  factory = StudentAcademicProfileViewModel.Factory(
+                    container = localContainer,
+                    studentId = profileId,
+                    initialAcademicYearId = selectedProfileYearId,
+                  ),
+                )
+                val profileState by profileVm.uiState.collectAsStateWithLifecycle()
+                StudentAcademicProfileScreen(
+                  state = profileState,
+                  onSelectAcademicYear = profileVm::selectAcademicYear,
+                  onBackClick = {
+                    selectedProfileStudentId = null
+                    selectedProfileYearId = null
+                  },
+                  onOpenFinancialStatement = { studentId ->
+                    selectedFinanceStudentId = studentId
+                  },
+                )
+              } else when (activeModule) {
+              SchoolModule.SCHOOL_MANAGEMENT -> {
+                if (showGradeWorkspace || workspaceSectionId != null) {
+                  val workspaceVm: GradeWorkspaceViewModel = viewModel(
+                    factory = GradeWorkspaceViewModel.Factory(localContainer),
+                  )
+                  val workspaceState by workspaceVm.uiState.collectAsStateWithLifecycle()
+                  val currentSecId = workspaceSectionId
+                  if (currentSecId != null) {
+                    SectionWorkspaceScreen(
+                      state = workspaceState,
+                      sectionId = currentSecId,
+                      onBackClick = { workspaceSectionId = null },
+                      onOpenAttendance = { secId ->
+                        router.openModule(SchoolModule.ATTENDANCE_ABSENCE, filterEntityId = secId)
+                      },
+                      onOpenGrades = { secId ->
+                        router.openModule(SchoolModule.GRADES_EXAMS, filterEntityId = secId)
+                      },
+                      onOpenStudentProfile = { studentId, academicYearId ->
+                        selectedProfileYearId = academicYearId
+                        selectedProfileStudentId = studentId
+                      },
+                      onCreateStudent = workspaceVm::createStudentInSection,
+                      onDismissBanner = workspaceVm::dismissBanner,
+                    )
+                  } else {
+                    GradeWorkspaceScreen(
+                      state = workspaceState,
+                      selectedGradeId = workspaceGradeId,
+                      onSelectGrade = { workspaceGradeId = it },
+                      onOpenSection = { secId -> workspaceSectionId = secId },
+                      onBackToSchoolAdmin = {
+                        showGradeWorkspace = false
+                        workspaceGradeId = null
+                        workspaceSectionId = null
+                      },
+                      onCreateSection = workspaceVm::createSection,
+                      onDismissBanner = workspaceVm::dismissBanner,
+                      onOpenHierarchicalAnalytics = if (
+                        workspaceState.activeRole == com.iraqischool.platform.core.model.SchoolRole.PRINCIPAL ||
+                        workspaceState.activeRole == com.iraqischool.platform.core.model.SchoolRole.VICE_PRINCIPAL
+                      ) {
+                        {
+                          router.openModule(
+                            SchoolModule.ANALYTICS_DATA_QUALITY,
+                            initialTabIndex = AnalyticsTab.HIERARCHICAL.ordinal,
+                          )
+                        }
+                      } else null,
+                    )
+                  }
+                } else {
+                  val vm: SchoolAdminViewModel = viewModel(factory = SchoolAdminViewModel.Factory(localContainer))
+                  val state by vm.uiState.collectAsStateWithLifecycle()
+                  SchoolAdminScreen(
+                    state = state,
+                    onBackClick = { router.navigateBack() },
+                    viewModel = vm,
+                    onOpenGradeWorkspace = { initialGradeId ->
+                      workspaceGradeId = initialGradeId
+                      workspaceSectionId = null
+                      showGradeWorkspace = true
+                    },
+                  )
+                }
               }
               SchoolModule.TEACHER_MANAGEMENT -> {
                 val vm: TeacherManagementViewModel = viewModel(factory = TeacherManagementViewModel.Factory(localContainer))
@@ -97,46 +218,48 @@ class MainActivity : ComponentActivity() {
                 )
               }
               SchoolModule.STUDENT_MANAGEMENT -> {
-                var selectedProfileStudentId by remember(activeRequest) { mutableStateOf<String?>(null) }
-                val profileId = selectedProfileStudentId
-                if (profileId != null) {
-                  val profileVm: StudentAcademicProfileViewModel = viewModel(
-                    key = "student_profile_$profileId",
-                    factory = StudentAcademicProfileViewModel.Factory(localContainer, profileId),
-                  )
-                  val profileState by profileVm.uiState.collectAsStateWithLifecycle()
-                  StudentAcademicProfileScreen(
-                    state = profileState,
-                    onSelectAcademicYear = profileVm::selectAcademicYear,
-                    onBackClick = { selectedProfileStudentId = null },
-                  )
-                } else {
-                  val vm: StudentManagementViewModel = viewModel(factory = StudentManagementViewModel.Factory(localContainer))
-                  val state by vm.uiState.collectAsStateWithLifecycle()
-                  StudentManagementScreen(
-                    state = state,
-                    onBackClick = { router.navigateBack() },
-                    viewModel = vm,
-                    onOpenAcademicProfile = { student -> selectedProfileStudentId = student.id },
-                  )
-                }
+                val vm: StudentManagementViewModel = viewModel(factory = StudentManagementViewModel.Factory(localContainer))
+                val state by vm.uiState.collectAsStateWithLifecycle()
+                StudentManagementScreen(
+                  state = state,
+                  onBackClick = { router.navigateBack() },
+                  viewModel = vm,
+                  onOpenAcademicProfile = { student ->
+                    selectedProfileYearId = null
+                    selectedProfileStudentId = student.id
+                  },
+                )
               }
               SchoolModule.ATTENDANCE_ABSENCE -> {
                 val vm: AttendanceViewModel = viewModel(factory = AttendanceViewModel.Factory(localContainer))
+                LaunchedEffect(activeRequest) {
+                  vm.selectSectionFilter(activeRequest.filterEntityId)
+                }
                 val state by vm.uiState.collectAsStateWithLifecycle()
                 AttendanceScreen(
                   state = state,
                   onBackClick = { router.navigateBack() },
                   viewModel = vm,
+                  onOpenAcademicProfile = { studentId ->
+                    selectedProfileYearId = null
+                    selectedProfileStudentId = studentId
+                  },
                 )
               }
               SchoolModule.GRADES_EXAMS -> {
                 val vm: GradesExamsViewModel = viewModel(factory = GradesExamsViewModel.Factory(localContainer))
+                LaunchedEffect(activeRequest) {
+                  vm.selectSectionFilter(activeRequest.filterEntityId)
+                }
                 val state by vm.uiState.collectAsStateWithLifecycle()
                 GradesExamsScreen(
                   state = state,
                   onBackClick = { router.navigateBack() },
                   viewModel = vm,
+                  onOpenAcademicProfile = { studentId, academicYearId ->
+                    selectedProfileYearId = academicYearId
+                    selectedProfileStudentId = studentId
+                  },
                 )
               }
               SchoolModule.CALENDAR_TASKS -> {
@@ -156,8 +279,13 @@ class MainActivity : ComponentActivity() {
               SchoolModule.FINANCIAL_MANAGEMENT -> {
                 val vm: FinancialViewModel = viewModel(factory = FinancialViewModel.Factory(localContainer))
                 LaunchedEffect(activeRequest) {
-                  activeRequest.initialTabIndex?.let { idx ->
-                    FinancialTab.entries.getOrNull(idx)?.let(vm::selectTab)
+                  val tabId = activeRequest.initialTabId
+                  if (tabId != null) {
+                    vm.selectTabById(tabId)
+                  } else {
+                    activeRequest.initialTabIndex?.let { idx ->
+                      FinancialTab.entries.getOrNull(idx)?.let(vm::selectTab)
+                    }
                   }
                 }
                 val state by vm.uiState.collectAsStateWithLifecycle()
@@ -165,6 +293,9 @@ class MainActivity : ComponentActivity() {
                   state = state,
                   onBackClick = { router.navigateBack() },
                   viewModel = vm,
+                  onOpenStudentStatement = { studentId ->
+                    selectedFinanceStudentId = studentId
+                  },
                 )
               }
               SchoolModule.EDUCATIONAL_TOOLS -> {
@@ -233,6 +364,7 @@ class MainActivity : ComponentActivity() {
                       initialTabIndex = req.initialTabIndex,
                       filterEntityId = req.filterEntityId,
                       highlightEntityId = req.highlightEntityId,
+                      initialTabId = req.initialTabId,
                     )
                   },
                   onRetryDashboard = localViewModel::retryDashboard,
@@ -245,8 +377,10 @@ class MainActivity : ComponentActivity() {
                   onToggleCalmMode = { enabled ->
                     appScope.launch { localContainer.uiPreferencesManager.setCalmModeEnabled(enabled) }
                   },
+                  onConfirmSchoolType = localViewModel::confirmInitialSchoolType,
                 )
               }
+            }
             }
           }
         }

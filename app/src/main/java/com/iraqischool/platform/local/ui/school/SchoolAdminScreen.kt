@@ -40,7 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -52,9 +52,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material3.Button
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.iraqischool.platform.local.model.GradeLevelModel
@@ -63,14 +67,12 @@ import com.iraqischool.platform.local.model.SchoolModule
 import com.iraqischool.platform.local.model.SectionModel
 import com.iraqischool.platform.local.model.SubjectModel
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
-import com.iraqischool.platform.local.session.LocalSessionManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.iraqischool.platform.local.ui.ConfirmDeleteDialog
 import com.iraqischool.platform.local.ui.DeleteWarningTone
 import com.iraqischool.platform.local.ui.screens.AddAcademicYearDialog
 import com.iraqischool.platform.local.ui.screens.EditSchoolDialog
-import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
 import com.iraqischool.platform.ui.arabicLabel
 import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
@@ -87,6 +89,7 @@ fun SchoolAdminScreen(
   state: SchoolAdminUiState,
   onBackClick: () -> Unit,
   viewModel: SchoolAdminViewModel,
+  onOpenGradeWorkspace: ((initialGradeId: String?) -> Unit)? = null,
 ) {
   BackHandler(onBack = onBackClick)
   var tabIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -319,6 +322,8 @@ fun SchoolAdminScreen(
               3 -> { dialogErrorAr = null; showCreateSubject = true }
             }
           },
+          containerColor = domain.text,
+          contentColor = domain.onFilled,
           modifier = Modifier.testTag("school_admin_fab"),
         ) {
           Icon(Icons.Outlined.Add, contentDescription = "إضافة سجل جديد")
@@ -332,10 +337,12 @@ fun SchoolAdminScreen(
     ) {
       Column(modifier = Modifier.fillMaxSize().widthIn(max = 680.dp)) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR)
           FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner)
         }
-        SecondaryTabRow(selectedTabIndex = tabIndex) {
+        SecondaryScrollableTabRow(
+          selectedTabIndex = tabIndex,
+          edgePadding = 16.dp,
+        ) {
           tabTitles.forEachIndexed { idx, label ->
             Tab(
               selected = tabIndex == idx,
@@ -421,12 +428,78 @@ fun SchoolAdminScreen(
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                       Text(snap.school.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                       Text("${snap.school.governorate} • ${snap.school.district} • الرمز: ${snap.school.code}", style = MaterialTheme.typography.bodySmall)
+                      Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.testTag("school_profile_type_locked_row"),
+                      ) {
+                        Icon(
+                          imageVector = Icons.Outlined.Lock,
+                          contentDescription = null,
+                          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                          modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                          text = if (snap.school.schoolTypeLocked) {
+                            "نوع المدرسة: ${snap.school.schoolType.labelAr} (مقفول بعد التأسيس)"
+                          } else {
+                            "نوع المدرسة: ${snap.school.schoolType.labelAr}"
+                          },
+                          style = MaterialTheme.typography.bodySmall,
+                          fontWeight = FontWeight.Medium,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                      }
                       Text("المعلمون النشطون: ${snap.activeTeacherCount} • الطلاب النشطون: ${snap.activeStudentCount}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                       if (canUpdate) {
                         OutlinedButton(onClick = { dialogErrorAr = null; showEditSchool = true }, modifier = Modifier.fillMaxWidth()) {
                           Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                           Text("  تعديل بيانات المدرسة")
                         }
+                      }
+                    }
+                  }
+                }
+                if (onOpenGradeWorkspace != null) {
+                  item {
+                    Surface(
+                      color = domain.softContainer,
+                      shape = MaterialTheme.shapes.large,
+                      border = BorderStroke(1.dp, domain.text.copy(alpha = 0.25f)),
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { onOpenGradeWorkspace(null) }
+                        .testTag("open_grade_workspace_card"),
+                    ) {
+                      Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                      ) {
+                        Icon(
+                          imageVector = Icons.Outlined.Class,
+                          contentDescription = null,
+                          tint = domain.text,
+                          modifier = Modifier.size(28.dp),
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                          Text(
+                            text = "مركز الصفوف والشعب والطلاب",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = domain.text,
+                          )
+                          Text(
+                            text = "المدرسة ← الصفوف ← الشعب ← الطلاب",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          )
+                        }
+                        Icon(
+                          imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                          contentDescription = null,
+                          tint = domain.text,
+                        )
                       }
                     }
                   }
@@ -510,6 +583,20 @@ fun SchoolAdminScreen(
                     trailingCountLabel = "${list.size} صف",
                   )
                 }
+                if (onOpenGradeWorkspace != null) {
+                  item {
+                    Button(
+                      onClick = { onOpenGradeWorkspace(null) },
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("open_grade_workspace_button"),
+                    ) {
+                      Icon(Icons.Outlined.Class, contentDescription = null, modifier = Modifier.size(18.dp))
+                      Text("  فتح مركز الصفوف والشعب")
+                    }
+                  }
+                }
                 if (list.isEmpty()) {
                   item {
                     GamifiedEmptyState(
@@ -557,6 +644,9 @@ fun SchoolAdminScreen(
                         deleteErrorAr = null
                         pendingDelete = SchoolAdminPendingDelete.Grade(g.id, g.nameAr)
                       },
+                      onClick = if (onOpenGradeWorkspace != null && !g.isArchived) {
+                        { onOpenGradeWorkspace(g.id) }
+                      } else null,
                     )
                   }
                 }
@@ -713,12 +803,15 @@ private fun StructureRowCard(
   onEdit: () -> Unit,
   onToggleArchive: () -> Unit,
   onDelete: () -> Unit,
+  onClick: (() -> Unit)? = null,
 ) {
   Surface(
     color = if (isArchived) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerLowest,
     shape = MaterialTheme.shapes.medium,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier.fillMaxWidth(),
+    modifier = Modifier
+      .fillMaxWidth()
+      .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier),
   ) {
     Row(
       modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),

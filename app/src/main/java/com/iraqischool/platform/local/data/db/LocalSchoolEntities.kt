@@ -28,6 +28,9 @@ data class LocalSchoolEntity(
   val seedVersion: Int = 1,
   val createdAtEpochMs: Long,
   val updatedAtEpochMs: Long,
+  val schoolType: String = "PRIVATE",
+  val schoolTypeLocked: Boolean = true,
+  val schoolTypeConfiguredAtEpochMs: Long? = null,
 )
 
 /**

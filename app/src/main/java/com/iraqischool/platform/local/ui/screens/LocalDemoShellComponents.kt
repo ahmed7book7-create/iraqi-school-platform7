@@ -21,11 +21,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.School
-import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +45,10 @@ import com.iraqischool.platform.core.model.SchoolRole
 import com.iraqischool.platform.local.model.LocalAuditEntry
 import com.iraqischool.platform.local.model.LocalRoleProfile
 import com.iraqischool.platform.local.model.LocalSchoolInfo
+import com.iraqischool.platform.local.ui.audit.AuditDisplayMapper
+import com.iraqischool.platform.local.ui.audit.AuditEntryDisplay
 import com.iraqischool.platform.ui.arabicLabel
+import com.iraqischool.platform.ui.components.CompactModeDisclosureStrip
 import com.iraqischool.platform.ui.components.RoleBadgePill
 import com.iraqischool.platform.ui.theme.AppBorderWidth
 import com.iraqischool.platform.ui.theme.AppColors
@@ -64,37 +68,10 @@ fun PersistentDemoDisclaimerBanner(
   disclaimerText: String,
   modifier: Modifier = Modifier,
 ) {
-  val status = IraqiThemeTokens.statusColors
-  Surface(
-    color = status.warningContainer,
-    contentColor = status.onWarningContainer,
-    border = BorderStroke(AppBorderWidth.hairline, status.warning.copy(alpha = 0.35f)),
-    shape = MaterialTheme.shapes.small,
-    modifier = modifier
-      .fillMaxWidth()
-      .testTag("persistent_demo_disclaimer_banner"),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = AppSpacing.itemGap, vertical = AppSpacing.xs + AppSpacing.xxs),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs + AppSpacing.xxs),
-    ) {
-      Icon(
-        imageVector = Icons.Outlined.WarningAmber,
-        contentDescription = "تنبيه وضع محلي بدون مصادقة خادمية",
-        tint = status.warning,
-        modifier = Modifier.size(AppComponentSizes.iconSm),
-      )
-      Text(
-        text = disclaimerText,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.SemiBold,
-        color = status.onWarningContainer,
-      )
-    }
-  }
+  CompactModeDisclosureStrip(
+    disclosureText = disclaimerText,
+    modifier = modifier,
+  )
 }
 
 private fun heroGradientStops(
@@ -139,6 +116,7 @@ fun LocalSchoolHeaderCard(
   currentYearLabel: String?,
   modifier: Modifier = Modifier,
   workspaceSubtitle: String? = null,
+  onRoleBadgeClick: (() -> Unit)? = null,
   trailing: (@Composable () -> Unit)? = null,
 ) {
   val experienceMode = IraqiThemeTokens.experienceMode
@@ -211,17 +189,54 @@ fun LocalSchoolHeaderCard(
         verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
       ) {
         FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+          horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
           verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
         ) {
+          if (onRoleBadgeClick != null) {
+            Surface(
+              onClick = onRoleBadgeClick,
+              color = roleBadgeBg,
+              contentColor = onHeroColor,
+              shape = RoundedCornerShape(AppRadii.pill),
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("hero_role_switcher_chip"),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = AppSpacing.badgeHorizontal, vertical = AppSpacing.badgeVertical),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+              ) {
+                Text(
+                  text = "${activeRole.arabicLabel()} (عرض)",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = onHeroColor,
+                  maxLines = 1,
+                )
+                Icon(
+                  imageVector = Icons.Outlined.SwapHoriz,
+                  contentDescription = "تبديل الدور التجريبي المحلي",
+                  tint = onHeroColor,
+                  modifier = Modifier.size(AppComponentSizes.iconSm),
+                )
+              }
+            }
+          } else {
+            RoleBadgePill(
+              label = activeRole.arabicLabel(),
+              containerColor = roleBadgeBg,
+              contentColor = onHeroColor,
+            )
+          }
           RoleBadgePill(
-            label = activeRole.arabicLabel(),
-            containerColor = roleBadgeBg,
+            label = school.schoolType.labelAr,
+            containerColor = AppColors.goldDecorativeFill.copy(alpha = if (experienceMode.calmMode) 0.22f else 0.24f),
             contentColor = onHeroColor,
           )
           if (!currentYearLabel.isNullOrBlank()) {
             RoleBadgePill(
-              label = "العام الدراسي: $currentYearLabel",
+              label = "العام: $currentYearLabel",
               containerColor = onHeroColor.copy(alpha = 0.14f),
               contentColor = onHeroColor,
             )
@@ -434,15 +449,41 @@ fun LocalAuditLogRow(
   entry: LocalAuditEntry,
   modifier: Modifier = Modifier,
 ) {
+  val item = AuditDisplayMapper.toDisplayModels(listOf(entry), emptyList()).first()
+  LocalAuditLogRow(item = item, onClick = null, modifier = modifier)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun LocalAuditLogRow(
+  item: AuditEntryDisplay,
+  onClick: (() -> Unit)?,
+  modifier: Modifier = Modifier,
+) {
+  val entry = item.entry
   val icon = if (entry.allowed) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline
   val tint = if (entry.allowed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-  val timeText = formatAuditTimestamp(entry.createdAtEpochMs)
+  val badgeContainer = if (entry.allowed) {
+    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+  } else {
+    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+  }
+  val badgeContent = if (entry.allowed) {
+    MaterialTheme.colorScheme.onPrimaryContainer
+  } else {
+    MaterialTheme.colorScheme.onErrorContainer
+  }
 
   Surface(
     color = MaterialTheme.colorScheme.surfaceContainerLowest,
     shape = MaterialTheme.shapes.medium,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = modifier.fillMaxWidth(),
+    modifier = modifier
+      .fillMaxWidth()
+      .heightIn(min = 48.dp)
+      .clip(MaterialTheme.shapes.medium)
+      .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+      .testTag("audit_log_row_${entry.id}"),
   ) {
     Row(
       modifier = Modifier.padding(12.dp),
@@ -457,21 +498,57 @@ fun LocalAuditLogRow(
           modifier = Modifier.size(18.dp),
         )
       }
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          // Sector badge
+          Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+            shape = RoundedCornerShape(6.dp),
+          ) {
+            Text(
+              text = item.sectorLabelAr,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSecondaryContainer,
+              fontWeight = FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+          }
+          // Outcome badge
+          Surface(
+            color = badgeContainer,
+            shape = RoundedCornerShape(6.dp),
+          ) {
+            Text(
+              text = item.outcomeLabelAr,
+              style = MaterialTheme.typography.labelSmall,
+              color = badgeContent,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+          }
+        }
         Text(
-          text = entry.summaryAr,
+          text = item.summaryDisplayAr,
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurface,
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
           Text(
-            text = entry.actorRole.arabicLabel(),
+            text = "${item.actor.nameAr} • ${item.actor.roleAr}",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          Spacer(Modifier.width(8.dp))
           Text(
-            text = timeText,
+            text = item.listTimestampAr,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -482,4 +559,4 @@ fun LocalAuditLogRow(
 }
 
 internal fun formatAuditTimestamp(epochMs: Long): String =
-  SimpleDateFormat("HH:mm:ss • dd/MM", Locale.US).format(Date(epochMs))
+  AuditDisplayMapper.formatListTimestamp(epochMs)

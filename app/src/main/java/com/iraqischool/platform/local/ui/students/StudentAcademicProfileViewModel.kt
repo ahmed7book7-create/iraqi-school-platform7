@@ -3,11 +3,15 @@ package com.iraqischool.platform.local.ui.students
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.iraqischool.platform.core.model.SchoolRole
+import com.iraqischool.platform.local.data.db.FinanceDao
 import com.iraqischool.platform.local.data.db.LocalSchoolDao
 import com.iraqischool.platform.local.data.repository.StudentAcademicProfileRepository
+import com.iraqischool.platform.local.model.SchoolModule
 import com.iraqischool.platform.local.model.academicprofile.AcademicProfileAccessResult
 import com.iraqischool.platform.local.model.academicprofile.StudentAcademicProfileQuery
 import com.iraqischool.platform.local.model.academicprofile.StudentAcademicProfileSnapshot
+import com.iraqischool.platform.local.security.LocalPermissionPolicy
+import com.iraqischool.platform.local.security.SchoolTypePolicy
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.LocalAppContainer
 import com.iraqischool.platform.local.ui.launchSafeObservation
@@ -33,6 +37,7 @@ sealed interface StudentAcademicProfileUiState {
     val availableYears: List<AcademicYearOption>,
     val selectedYearId: String,
     val canSelectAcademicYear: Boolean,
+    val canOpenFinancialStatement: Boolean = false,
   ) : StudentAcademicProfileUiState
 
   data class Denied(val reasonAr: String) : StudentAcademicProfileUiState
@@ -54,6 +59,7 @@ class StudentAcademicProfileViewModel(
   private val schoolDao: LocalSchoolDao,
   private val sessionManager: LocalSessionManager,
   initialAcademicYearId: String? = null,
+  private val financeDao: FinanceDao? = null,
 ) : ViewModel() {
 
   private val selectedYearOverride = MutableStateFlow(initialAcademicYearId)
@@ -83,7 +89,22 @@ class StudentAcademicProfileViewModel(
           )
         }
         val canSelectYear = session.activeRole in YEAR_SWITCHER_ROLES
-        schoolDao.observeAcademicYears(schoolId).flatMapLatest { years ->
+        val roleCanViewFinance = LocalPermissionPolicy.canViewModule(session.activeRole, SchoolModule.FINANCIAL_MANAGEMENT)
+        val financeAllowedFlow = if (roleCanViewFinance && financeDao != null) {
+          combine(
+            schoolDao.observeSchoolById(schoolId),
+            financeDao.observeInvoices(schoolId),
+          ) { schoolEntity, allInvoices ->
+            val caps = schoolEntity?.let { SchoolTypePolicy.resolveOrNull(it.schoolType) }
+            caps != null && (caps.studentInvoicesEnabled || allInvoices.any { it.studentId == studentId })
+          }
+        } else {
+          flowOf(false)
+        }
+        combine(
+          schoolDao.observeAcademicYears(schoolId),
+          financeAllowedFlow,
+        ) { years, canOpenFinance -> years to canOpenFinance }.flatMapLatest { (years, canOpenFinance) ->
           val currentYear = years.firstOrNull { it.isCurrent && !it.isArchived }
             ?: years.firstOrNull()
           val targetYearId = if (canSelectYear && !yearOverride.isNullOrBlank()) {
@@ -121,6 +142,7 @@ class StudentAcademicProfileViewModel(
                   availableYears = yearOptions,
                   selectedYearId = targetYearId,
                   canSelectAcademicYear = canSelectYear,
+                  canOpenFinancialStatement = canOpenFinance,
                 )
                 is AcademicProfileAccessResult.Denied -> StudentAcademicProfileUiState.Denied(result.reasonAr)
                 is AcademicProfileAccessResult.NotFound -> StudentAcademicProfileUiState.NotFound(result.reasonAr)
@@ -169,6 +191,7 @@ class StudentAcademicProfileViewModel(
         schoolDao = container.localDatabase.localSchoolDao(),
         sessionManager = container.sessionManager,
         initialAcademicYearId = initialAcademicYearId,
+        financeDao = container.localDatabase.financeDao(),
       ) as T
   }
 }

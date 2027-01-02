@@ -22,6 +22,7 @@ import com.iraqischool.platform.local.data.db.LocalAttendanceRecordEntity
 import com.iraqischool.platform.local.data.db.LocalSchoolDatabase
 import com.iraqischool.platform.local.data.repository.LocalDashboardRepository
 import com.iraqischool.platform.local.data.repository.LocalSchoolFoundationRepository
+import com.iraqischool.platform.local.data.seed.DemoSeedDates
 import com.iraqischool.platform.local.data.seed.IraqiDemoSchoolSeeder
 import com.iraqischool.platform.local.data.seed.P22AcademicDemoSeeder
 import com.iraqischool.platform.local.data.seed.P23AcademicRecordsDemoSeeder
@@ -197,9 +198,12 @@ class P13DashboardTest {
   fun `dashboard metrics match seeded Room records and handle missing today attendance honestly`() = runBlocking {
     val localDb = createInMemoryDb()
     val schoolId = seedAllDemoData(localDb)
-    val repo = buildDashboardRepo(localDb, todayIso = "2026-12-23")
+    val today = DemoSeedDates.todayIso(System.currentTimeMillis())
+    val yesterday = DemoSeedDates.offset(today, -1)
+    val twoDaysLater = DemoSeedDates.offset(today, 2)
+    val repo = buildDashboardRepo(localDb, todayIso = twoDaysLater)
 
-    // On 2026-12-23, seeded attendance ends at 2026-12-21 -> todayRatePercent MUST be null (not fake 0%).
+    // Two days after seeding, seeded attendance ends at `today` -> todayRatePercent MUST be null (not fake 0%).
     val principalNoToday = repo.observeDashboard(schoolId, SchoolRole.PRINCIPAL).first()
     val expectedActiveStudents = localDb.studentDao().observeStudents(schoolId).first()
       .count { !it.isArchived && it.enrollmentStatus == "ACTIVE" }
@@ -209,17 +213,24 @@ class P13DashboardTest {
     assertEquals(expectedActiveTeachers, principalNoToday.people?.activeTeachers)
     assertEquals(0, principalNoToday.attendance?.todayTotal)
     assertNull(principalNoToday.attendance?.todayRatePercent)
-    assertEquals("2026-12-21", principalNoToday.attendance?.latestRecordedDateIso)
+    assertEquals(today, principalNoToday.attendance?.latestRecordedDateIso)
 
-    // On 2026-12-20, seeded data has 6 entries: 3 PRESENT, 1 LATE, 1 ABSENT, 1 EXCUSED -> (4/6)*100 = 66.7%.
-    val repoOnSeedDay = buildDashboardRepo(localDb, todayIso = "2026-12-20")
+    // On `yesterday`, dashboard breakdown must match Room attendance rows for that date.
+    val yesterdayAttendance = localDb.attendanceDao().observeAttendanceRecords(schoolId).first()
+      .filter { it.attendanceDateIso == yesterday }
+    val expPresent = yesterdayAttendance.count { it.status == "PRESENT" }
+    val expLate = yesterdayAttendance.count { it.status == "LATE" }
+    val expAbsent = yesterdayAttendance.count { it.status == "ABSENT" }
+    val expExcused = yesterdayAttendance.count { it.status == "EXCUSED" }
+    val expRate = ((expPresent + expLate).toDouble() / yesterdayAttendance.size.toDouble()) * 100.0
+    val repoOnSeedDay = buildDashboardRepo(localDb, todayIso = yesterday)
     val principalOnSeedDay = repoOnSeedDay.observeDashboard(schoolId, SchoolRole.PRINCIPAL).first()
-    assertEquals(6, principalOnSeedDay.attendance?.todayTotal)
-    assertEquals(3, principalOnSeedDay.attendance?.todayPresent)
-    assertEquals(1, principalOnSeedDay.attendance?.todayLate)
-    assertEquals(1, principalOnSeedDay.attendance?.todayAbsent)
-    assertEquals(1, principalOnSeedDay.attendance?.todayExcused)
-    assertEquals(66.7, principalOnSeedDay.attendance!!.todayRatePercent!!, 0.01)
+    assertEquals(yesterdayAttendance.size, principalOnSeedDay.attendance?.todayTotal)
+    assertEquals(expPresent, principalOnSeedDay.attendance?.todayPresent)
+    assertEquals(expLate, principalOnSeedDay.attendance?.todayLate)
+    assertEquals(expAbsent, principalOnSeedDay.attendance?.todayAbsent)
+    assertEquals(expExcused, principalOnSeedDay.attendance?.todayExcused)
+    assertEquals(expRate, principalOnSeedDay.attendance!!.todayRatePercent!!, 0.1)
 
     // Confidential office documents excluded for ADMIN_STAFF & TECH_ADMIN.
     val allDocs = localDb.digitalOfficeDao().observeDocuments(schoolId).first()

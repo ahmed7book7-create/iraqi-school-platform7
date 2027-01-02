@@ -1,11 +1,19 @@
 package com.iraqischool.platform.local.ui.students
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Analytics
@@ -16,14 +24,18 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.iraqischool.platform.core.model.SchoolRole
 import com.iraqischool.platform.local.model.academicprofile.AcademicChangeLogEntry
+import com.iraqischool.platform.local.model.academicprofile.AcademicTerm
 import com.iraqischool.platform.local.model.academicprofile.AcademicProfileBasicIdentity
 import com.iraqischool.platform.local.model.academicprofile.AcademicProfileSensitiveContact
 import com.iraqischool.platform.local.model.academicprofile.AcademicProfileSubjectEntry
@@ -32,6 +44,8 @@ import com.iraqischool.platform.local.model.academicprofile.OfficialApprovedMetr
 import com.iraqischool.platform.local.model.academicprofile.StudentEnrollmentRecord
 import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.RoleBadgePill
+import com.iraqischool.platform.ui.theme.AppRadii
+import com.iraqischool.platform.ui.theme.AppSpacing
 import com.iraqischool.platform.ui.theme.IraqiThemeTokens
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -44,57 +58,115 @@ internal fun IdentityAndPlacementCard(
   isHistoricalYear: Boolean,
 ) {
   val domain = IraqiThemeTokens.domainColors.academicSchool
-  ProfileCardShell(testTag = "profile_card_identity") {
-    DomainSectionHeader(
-      title = "الهوية الأساسية والموضع الدراسي",
-      domainPalette = domain,
-      icon = Icons.Outlined.Badge,
-      trailingCountLabel = if (isHistoricalYear) "عام سابق" else "عام حالي",
-    )
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(identity.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text(
-          "الرقم المدرسي: ${identity.studentCode} • الجنس: ${identity.gender.labelAr}",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-      RoleBadgePill(if (identity.isArchived) "مؤرشف" else identity.enrollmentStatus.labelAr)
-    }
-    ProfileInfoRow("العام الدراسي", identity.academicYearLabel)
-    ProfileInfoRow("الصف والشعبة", "${identity.gradeLevelNameAr} - ${identity.sectionNameAr}")
+  val initialLetter = identity.fullName.trim().firstOrNull()?.toString() ?: "ط"
 
-    if (sensitiveContact != null) {
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-      Column(
-        modifier = Modifier.fillMaxWidth().testTag("profile_sensitive_contact_section"),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    tonalElevation = 2.dp,
+    shape = RoundedCornerShape(AppRadii.domainCard),
+    modifier = Modifier.fillMaxWidth().testTag("profile_card_identity"),
+  ) {
+    Column(
+      modifier = Modifier.padding(AppSpacing.lg),
+      verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
       ) {
-        Text(
-          "بيانات ولي الأمر والتواصل",
-          style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.primary,
-        )
-        sensitiveContact.guardianName?.takeIf { it.isNotBlank() }?.let {
-          ProfileInfoRow("ولي الأمر", it)
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier
+            .size(52.dp)
+            .clip(CircleShape)
+            .background(domain.softContainer),
+        ) {
+          Text(
+            text = initialLetter,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = domain.text,
+          )
         }
-        if (sensitiveContact.guardianPhone.isNotBlank()) {
-          ProfileInfoRow("هاتف ولي الأمر", sensitiveContact.guardianPhone)
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs),
+        ) {
+          Text(
+            text = identity.fullName,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = "${identity.gradeLevelNameAr} - ${identity.sectionNameAr}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
         }
-        if (sensitiveContact.dateOfBirthIso.isNotBlank()) {
-          ProfileInfoRow("تاريخ الميلاد", sensitiveContact.dateOfBirthIso)
+        RoleBadgePill(if (identity.isArchived) "مؤرشف" else identity.enrollmentStatus.labelAr)
+      }
+
+      Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(AppRadii.medium),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+          ProfileMetaColumn(label = "الرقم المدرسي", value = identity.studentCode, modifier = Modifier.weight(1f))
+          VerticalDivider(
+            modifier = Modifier.height(28.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+          )
+          ProfileMetaColumn(
+            label = "العام الدراسي",
+            value = if (isHistoricalYear) "${identity.academicYearLabel} (سابق)" else identity.academicYearLabel,
+            modifier = Modifier.weight(1.2f),
+          )
+          VerticalDivider(
+            modifier = Modifier.height(28.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+          )
+          ProfileMetaColumn(label = "الجنس", value = identity.gender.labelAr, modifier = Modifier.weight(0.7f))
         }
-        if (sensitiveContact.address.isNotBlank()) {
-          ProfileInfoRow("العنوان", sensitiveContact.address)
-        }
-        if (sensitiveContact.studentNotes.isNotBlank()) {
-          ProfileInfoRow("ملاحظات إدارية", sensitiveContact.studentNotes)
+      }
+
+      if (sensitiveContact != null) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        Column(
+          modifier = Modifier.fillMaxWidth().testTag("profile_sensitive_contact_section"),
+          verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+        ) {
+          Text(
+            "بيانات ولي الأمر والتواصل",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = domain.text,
+          )
+          sensitiveContact.guardianName?.takeIf { it.isNotBlank() }?.let {
+            ProfileInfoRow("ولي الأمر", it)
+          }
+          if (sensitiveContact.guardianPhone.isNotBlank()) {
+            ProfileInfoRow("هاتف ولي الأمر", sensitiveContact.guardianPhone)
+          }
+          if (sensitiveContact.dateOfBirthIso.isNotBlank()) {
+            ProfileInfoRow("تاريخ الميلاد", sensitiveContact.dateOfBirthIso)
+          }
+          if (sensitiveContact.address.isNotBlank()) {
+            ProfileInfoRow("العنوان", sensitiveContact.address)
+          }
+          if (sensitiveContact.studentNotes.isNotBlank()) {
+            ProfileInfoRow("ملاحظات إدارية", sensitiveContact.studentNotes)
+          }
         }
       }
     }
@@ -104,6 +176,7 @@ internal fun IdentityAndPlacementCard(
 @Composable
 internal fun OfficialApprovedMetricsCard(metrics: OfficialApprovedMetrics) {
   val domain = IraqiThemeTokens.domainColors.academicSchool
+  val att = metrics.attendance
   ProfileCardShell(testTag = "profile_card_official_metrics") {
     DomainSectionHeader(
       title = "المؤشرات الرسمية المعتمدة والحضور",
@@ -111,40 +184,87 @@ internal fun OfficialApprovedMetricsCard(metrics: OfficialApprovedMetrics) {
       icon = Icons.Outlined.CheckCircle,
       trailingCountLabel = "${metrics.approvedExamsCount} امتحان معتمد",
     )
-    ProfileInfoRow("المواد المعتمدة", "${metrics.approvedSubjectsCount}")
-    ProfileInfoRow("الامتحانات المعتمدة والمقفلة", "${metrics.approvedExamsCount}")
-    ProfileInfoRow("الناجح / الراسب", "${metrics.passedApprovedExamsCount} ناجح • ${metrics.failedApprovedExamsCount} راسب")
+
+    // Real counts only — no fabricated GPA or ratios
     Surface(
       color = MaterialTheme.colorScheme.surfaceContainerLow,
-      shape = MaterialTheme.shapes.medium,
+      shape = RoundedCornerShape(AppRadii.medium),
       modifier = Modifier.fillMaxWidth(),
     ) {
-      Text(
-        text = metrics.officialGpaUnavailableReasonAr,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(10.dp),
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = AppSpacing.md, horizontal = AppSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        ProfileStatTile(
+          value = "${metrics.approvedSubjectsCount}",
+          label = "مواد معتمدة",
+          accentColor = domain.text,
+          modifier = Modifier.weight(1f),
+        )
+        VerticalDivider(
+          modifier = Modifier.height(34.dp),
+          color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        )
+        ProfileStatTile(
+          value = "${metrics.approvedExamsCount}",
+          label = "امتحانات معتمدة",
+          accentColor = MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.weight(1f),
+        )
+        if (att.totalRecords > 0) {
+          VerticalDivider(
+            modifier = Modifier.height(34.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+          )
+          ProfileStatTile(
+            value = "${att.attendanceRatePercent}%",
+            label = "نسبة الحضور",
+            accentColor = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+    }
+
+    if (metrics.approvedExamsCount > 0) {
+      ProfileInfoRow(
+        "نتائج الامتحانات المعتمدة",
+        "${metrics.passedApprovedExamsCount} ناجح • ${metrics.failedApprovedExamsCount} راسب",
       )
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
     Text(
-      "ملخص الحضور والغياب",
-      style = MaterialTheme.typography.labelLarge,
-      fontWeight = FontWeight.SemiBold,
+      text = metrics.officialGpaUnavailableReasonAr,
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(AppRadii.small))
+        .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.7f))
+        .padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm),
     )
-    val att = metrics.attendance
-    if (att.totalRecords == 0) {
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
       Text(
-        "لا توجد سجلات حضور مسجلة لهذا العام.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        "ملخص الغياب والحضور",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
       )
-    } else {
-      ProfileInfoRow("نسبة الحضور", "${att.attendanceRatePercent}% (${att.totalRecords} سجل)")
-      ProfileInfoRow(
-        "التفاصيل",
-        "حاضر: ${att.presentCount} • متأخر: ${att.lateCount} • غائب: ${att.absentCount} • مجاز: ${att.excusedCount}",
-      )
+      if (att.totalRecords == 0) {
+        Text(
+          "لا توجد سجلات حضور مسجلة لهذا العام.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      } else {
+        ProfileInfoRow("إجمالي السجلات", "${att.totalRecords} سجل (${att.attendanceRatePercent}%)")
+        ProfileInfoRow(
+          "التفصيل اليومي",
+          "حاضر: ${att.presentCount} • متأخر: ${att.lateCount} • غائب: ${att.absentCount} • مجاز: ${att.excusedCount}",
+        )
+      }
     }
   }
 }
@@ -166,14 +286,13 @@ internal fun SubjectsAndNotesCard(entries: List<AcademicProfileSubjectEntry>) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     } else {
-      entries.forEach { entry ->
+      entries.forEachIndexed { index, entry ->
+        if (index > 0) {
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        }
         when (entry) {
-          is AcademicProfileSubjectEntry.OwnedOrLeadershipEntry -> {
-            OwnedSubjectBlock(entry)
-          }
-          is AcademicProfileSubjectEntry.ReadOnlyApprovedSummaryEntry -> {
-            ReadOnlySummarySubjectBlock(entry)
-          }
+          is AcademicProfileSubjectEntry.OwnedOrLeadershipEntry -> OwnedSubjectBlock(entry)
+          is AcademicProfileSubjectEntry.ReadOnlyApprovedSummaryEntry -> ReadOnlySummarySubjectBlock(entry)
         }
       }
     }
@@ -183,50 +302,128 @@ internal fun SubjectsAndNotesCard(entries: List<AcademicProfileSubjectEntry>) {
 @Composable
 private fun OwnedSubjectBlock(entry: AcademicProfileSubjectEntry.OwnedOrLeadershipEntry) {
   val gradesByExam = entry.grades.associateBy { it.examId }
-  Surface(
-    color = MaterialTheme.colorScheme.surfaceContainerLow,
-    shape = MaterialTheme.shapes.medium,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier.fillMaxWidth().testTag("profile_subject_owned_${entry.subjectId}"),
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(vertical = AppSpacing.xs)
+      .testTag("profile_subject_owned_${entry.subjectId}"),
+    verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
   ) {
-    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+    ) {
+      Text(
+        text = entry.subjectNameAr,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+      RoleBadgePill(if (entry.isCurrentViewerOwner) "مادتك المسندة" else "عرض إداري")
+    }
+    entry.approvedSummary?.let { summary ->
+      ProfileInfoRow(
+        "المعتمد (غير موزون)",
+        "${summary.unweightedApprovedPercent}% • ${summary.resultBandAr} (${summary.approvedExamsCount} امتحان)",
+      )
+    }
+    if (entry.draftOrReviewCount > 0) {
+      Text(
+        "مسودات / قيد المراجعة: ${entry.draftOrReviewCount}",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    if (entry.exams.isNotEmpty()) {
+      val groupedByTerm = entry.exams
+        .groupBy { it.academicTerm }
+        .entries
+        .sortedBy { (term, _) -> term.chronologicalOrder ?: Int.MAX_VALUE }
+
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("profile_subject_terms_${entry.subjectId}"),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+      ) {
+        groupedByTerm.forEach { (term, termExams) ->
+          val termLabel = if (term == AcademicTerm.UNSPECIFIED) {
+            "فصل دراسي غير محدد"
+          } else {
+            term.labelAr
+          }
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
+            shape = RoundedCornerShape(AppRadii.small),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("profile_subject_${entry.subjectId}_term_${term.name}"),
+          ) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm),
+              verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = termLabel,
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = "${termExams.size} امتحان",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+              termExams.sortedBy { it.examDateIso }.forEachIndexed { examIdx, exam ->
+                if (examIdx > 0) {
+                  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                }
+                val grade = gradesByExam[exam.id]
+                val scoreText = if (grade != null) "${grade.score} / ${exam.maxScore}" else "غير مرصودة"
+                Column(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp)
+                    .testTag("profile_exam_${exam.id}"),
+                  verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                  ProfileInfoRow(exam.title, scoreText)
+                  Text(
+                    text = "${exam.examType.labelAr} • ${exam.workflowStatus.labelAr} • ${exam.examDateIso}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (entry.classroomNotes.isNotEmpty()) {
+      Column(
+        modifier = Modifier.padding(top = AppSpacing.xxs),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs),
       ) {
         Text(
-          text = entry.subjectNameAr,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier.weight(1f),
+          "ملاحظات صفية:",
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
         )
-        RoleBadgePill(if (entry.isCurrentViewerOwner) "مادتك المسندة" else "عرض إداري")
-      }
-      entry.approvedSummary?.let { summary ->
-        ProfileInfoRow(
-          "المعتمد (غير موزون)",
-          "${summary.unweightedApprovedPercent}% • ${summary.resultBandAr} (${summary.approvedExamsCount} امتحان)",
-        )
-      }
-      if (entry.draftOrReviewCount > 0) {
-        Text(
-          "مسودات / قيد المراجعة: ${entry.draftOrReviewCount}",
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-      entry.exams.forEach { exam ->
-        val grade = gradesByExam[exam.id]
-        val scoreText = if (grade != null) "${grade.score} / ${exam.maxScore}" else "غير مرصودة"
-        ProfileInfoRow(
-          "${exam.title} (${exam.workflowStatus.labelAr})",
-          scoreText,
-        )
-      }
-      if (entry.classroomNotes.isNotEmpty()) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Text("ملاحظات صفية:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
         entry.classroomNotes.forEach { note ->
           Text(
             "• [${note.noteDateIso}] ${note.observation}" +
@@ -243,35 +440,38 @@ private fun OwnedSubjectBlock(entry: AcademicProfileSubjectEntry.OwnedOrLeadersh
 @Composable
 private fun ReadOnlySummarySubjectBlock(entry: AcademicProfileSubjectEntry.ReadOnlyApprovedSummaryEntry) {
   val summary = entry.summary
-  Surface(
-    color = MaterialTheme.colorScheme.surfaceContainerLow,
-    shape = MaterialTheme.shapes.medium,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier.fillMaxWidth().testTag("profile_subject_summary_${entry.subjectId}"),
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(vertical = AppSpacing.xs)
+      .testTag("profile_subject_summary_${entry.subjectId}"),
+    verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
   ) {
-    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Text(
-          text = entry.subjectNameAr,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier.weight(1f),
-        )
-        RoleBadgePill("ملخص معتمد للقراءة فقط")
-      }
-      ProfileInfoRow("النسبة المجمعة (غير موزونة)", "${summary.unweightedApprovedPercent}% • ${summary.resultBandAr}")
-      ProfileInfoRow(
-        "الامتحانات المعتمدة",
-        "${summary.approvedExamsCount} (ناجح: ${summary.passedApprovedExamsCount} • راسب: ${summary.failedApprovedExamsCount})",
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+    ) {
+      Text(
+        text = entry.subjectNameAr,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
       )
+      RoleBadgePill("ملخص معتمد للقراءة فقط")
     }
+    ProfileInfoRow("النسبة المجمعة (غير موزونة)", "${summary.unweightedApprovedPercent}% • ${summary.resultBandAr}")
+    ProfileInfoRow(
+      "الامتحانات المعتمدة",
+      "${summary.approvedExamsCount} (ناجح: ${summary.passedApprovedExamsCount} • راسب: ${summary.failedApprovedExamsCount})",
+    )
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DerivedIndicatorsCard(indicators: DerivedAnalyticalIndicators) {
   val domain = IraqiThemeTokens.domainColors.academicSchool
@@ -282,36 +482,100 @@ internal fun DerivedIndicatorsCard(indicators: DerivedAnalyticalIndicators) {
       icon = Icons.Outlined.Analytics,
       trailingCountLabel = "غير رسمي",
     )
-    Surface(
-      color = MaterialTheme.colorScheme.secondaryContainer,
-      shape = MaterialTheme.shapes.medium,
-      modifier = Modifier.fillMaxWidth(),
+    Text(
+      text = indicators.disclaimerAr,
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSecondaryContainer,
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(AppRadii.small))
+        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f))
+        .padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm),
+    )
+
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(AppRadii.medium))
+        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+        .padding(AppSpacing.md),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
     ) {
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs)) {
+        Text(
+          "المتوسط غير الموزون للمواد المصرح بها",
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+          "الاتجاه: ${indicators.termProgression.labelAr}",
+          style = MaterialTheme.typography.bodySmall,
+          fontWeight = FontWeight.Medium,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+      }
       Text(
-        text = indicators.disclaimerAr,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = Modifier.padding(10.dp),
+        text = indicators.unweightedMeanPercentAcrossAuthorizedSubjects?.let { "$it%" } ?: "—",
+        style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.Bold,
+        color = domain.text,
       )
     }
-    ProfileInfoRow(
-      "المتوسط غير الموزون للمواد المصرح بها",
-      indicators.unweightedMeanPercentAcrossAuthorizedSubjects?.let { "$it%" } ?: "لا توجد درجات معتمدة بعد",
-    )
-    ProfileInfoRow("اتجاه الأداء عبر الفترات", indicators.termProgression.labelAr)
+
     if (indicators.strengthSubjectNames.isNotEmpty()) {
-      ProfileInfoRow("نقاط القوة", indicators.strengthSubjectNames.joinToString("، "))
+      Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+        Text(
+          "نقاط القوة",
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = IraqiThemeTokens.statusColors.onSuccessContainer,
+        )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+          verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+        ) {
+          indicators.strengthSubjectNames.forEach { name ->
+            SubjectHighlightPill(
+              label = name,
+              containerColor = IraqiThemeTokens.statusColors.successContainer,
+              contentColor = IraqiThemeTokens.statusColors.onSuccessContainer,
+            )
+          }
+        }
+      }
     }
     if (indicators.improvementFocusSubjectNames.isNotEmpty()) {
-      ProfileInfoRow("مواد تحتاج متابعة", indicators.improvementFocusSubjectNames.joinToString("، "))
+      Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+        Text(
+          "مواد تحتاج متابعة",
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = IraqiThemeTokens.statusColors.onWarningContainer,
+        )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+          verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+        ) {
+          indicators.improvementFocusSubjectNames.forEach { name ->
+            SubjectHighlightPill(
+              label = name,
+              containerColor = IraqiThemeTokens.statusColors.warningContainer,
+              contentColor = IraqiThemeTokens.statusColors.onWarningContainer,
+            )
+          }
+        }
+      }
     }
     if (indicators.termAverages.isNotEmpty()) {
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-      indicators.termAverages.forEach { point ->
-        ProfileInfoRow(
-          "${point.term.labelAr} (${point.approvedExamsCount} امتحان)",
-          "${point.unweightedPercent}%",
-        )
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+      Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+        indicators.termAverages.forEach { point ->
+          ProfileInfoRow(
+            "${point.term.labelAr} (${point.approvedExamsCount} امتحان)",
+            "${point.unweightedPercent}%",
+          )
+        }
       }
     }
   }
@@ -346,37 +610,52 @@ internal fun EnrollmentAndChangeLogCard(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     } else {
-      enrollmentHistory.forEach { record ->
-        Surface(
-          color = MaterialTheme.colorScheme.surfaceContainerLow,
-          shape = MaterialTheme.shapes.medium,
-          modifier = Modifier.fillMaxWidth().testTag("profile_enrollment_${record.id}"),
-        ) {
-          Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                "${record.academicYearLabel} • ${record.gradeLevelNameAr} - ${record.sectionNameAr}",
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-              )
-              RoleBadgePill(if (record.isCurrent) "حالي" else record.status.labelAr)
-            }
-            Text(
-              "من ${record.startDateIso}" + (record.endDateIso?.let { " إلى $it" } ?: ""),
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+      Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+        enrollmentHistory.forEachIndexed { index, record ->
+          if (index > 0) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+          }
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(vertical = AppSpacing.xxs)
+              .testTag("profile_enrollment_${record.id}"),
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+            verticalAlignment = Alignment.Top,
+          ) {
+            Box(
+              modifier = Modifier
+                .padding(top = 6.dp)
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(if (record.isCurrent) domain.text else MaterialTheme.colorScheme.outlineVariant),
             )
-            if (record.reasonAr.isNotBlank()) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  "${record.academicYearLabel} • ${record.gradeLevelNameAr} - ${record.sectionNameAr}",
+                  style = MaterialTheme.typography.bodySmall,
+                  fontWeight = FontWeight.SemiBold,
+                  modifier = Modifier.weight(1f),
+                )
+                RoleBadgePill(if (record.isCurrent) "حالي" else record.status.labelAr)
+              }
               Text(
-                record.reasonAr,
+                "من ${record.startDateIso}" + (record.endDateIso?.let { " إلى $it" } ?: ""),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
+              if (record.reasonAr.isNotBlank()) {
+                Text(
+                  record.reasonAr,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
           }
         }
@@ -384,37 +663,54 @@ internal fun EnrollmentAndChangeLogCard(
     }
 
     if (changeLogs.isNotEmpty()) {
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
       Text(
         "سجل التغييرات (${changeLogs.size})",
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
       )
-      changeLogs.forEach { log ->
-        Surface(
-          color = MaterialTheme.colorScheme.surfaceContainerLow,
-          shape = MaterialTheme.shapes.small,
-          modifier = Modifier.fillMaxWidth().testTag("profile_changelog_${log.id}"),
-        ) {
-          Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-              "${log.eventType.labelAr} • ${formatEpochDate(log.createdAtEpochMs)}",
-              style = MaterialTheme.typography.bodySmall,
-              fontWeight = FontWeight.SemiBold,
+      Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+        changeLogs.forEachIndexed { index, log ->
+          if (index > 0) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+          }
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(vertical = AppSpacing.xxs)
+              .testTag("profile_changelog_${log.id}"),
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+            verticalAlignment = Alignment.Top,
+          ) {
+            Box(
+              modifier = Modifier
+                .padding(top = 6.dp)
+                .width(3.dp)
+                .height(28.dp)
+                .clip(RoundedCornerShape(AppRadii.pill))
+                .background(domain.accent.copy(alpha = 0.55f)),
             )
-            val prevNew = listOfNotNull(
-              log.previousValue?.takeIf { it.isNotBlank() }?.let { "السابق: $it" },
-              log.newValue?.takeIf { it.isNotBlank() }?.let { "الجديد: $it" },
-            ).joinToString(" ← ")
-            if (prevNew.isNotBlank()) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs)) {
               Text(
-                prevNew,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "${log.eventType.labelAr} • ${formatEpochDate(log.createdAtEpochMs)}",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
               )
-            }
-            log.reasonAr?.takeIf { it.isNotBlank() }?.let {
-              Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              val prevNew = listOfNotNull(
+                log.previousValue?.takeIf { it.isNotBlank() }?.let { "السابق: $it" },
+                log.newValue?.takeIf { it.isNotBlank() }?.let { "الجديد: $it" },
+              ).joinToString(" ← ")
+              if (prevNew.isNotBlank()) {
+                Text(
+                  prevNew,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              log.reasonAr?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
             }
           }
         }
@@ -430,16 +726,96 @@ private fun ProfileCardShell(
 ) {
   Surface(
     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-    shape = MaterialTheme.shapes.large,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    tonalElevation = 1.dp,
+    shape = RoundedCornerShape(AppRadii.card),
     modifier = Modifier.fillMaxWidth().testTag(testTag),
   ) {
     Column(
-      modifier = Modifier.padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier.padding(AppSpacing.lg),
+      verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
     ) {
       content()
     }
+  }
+}
+
+@Composable
+private fun ProfileMetaColumn(
+  label: String,
+  value: String,
+  modifier: Modifier = Modifier,
+) {
+  Column(
+    modifier = modifier.padding(horizontal = AppSpacing.xs),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs),
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+      text = value,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = FontWeight.SemiBold,
+      color = MaterialTheme.colorScheme.onSurface,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun ProfileStatTile(
+  value: String,
+  label: String,
+  accentColor: androidx.compose.ui.graphics.Color,
+  modifier: Modifier = Modifier,
+) {
+  Column(
+    modifier = modifier.padding(horizontal = AppSpacing.xs),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs),
+  ) {
+    Text(
+      text = value,
+      style = MaterialTheme.typography.titleLarge,
+      fontWeight = FontWeight.Bold,
+      color = accentColor,
+      maxLines = 1,
+    )
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun SubjectHighlightPill(
+  label: String,
+  containerColor: androidx.compose.ui.graphics.Color,
+  contentColor: androidx.compose.ui.graphics.Color,
+) {
+  Surface(
+    color = containerColor,
+    shape = RoundedCornerShape(AppRadii.pill),
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = FontWeight.Medium,
+      color = contentColor,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = AppSpacing.xs),
+    )
   }
 }
 
@@ -460,6 +836,7 @@ private fun ProfileInfoRow(label: String, value: String) {
       text = value,
       style = MaterialTheme.typography.bodySmall,
       fontWeight = FontWeight.Medium,
+      color = MaterialTheme.colorScheme.onSurface,
       modifier = Modifier.weight(0.55f),
     )
   }

@@ -20,6 +20,17 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import java.util.UUID
 
+data class BulkAttendanceEntry(
+  val studentId: String,
+  val status: AttendanceStatus,
+  val note: String = "",
+)
+
+data class BulkAttendanceResult(
+  val insertedCount: Int,
+  val skippedExistingCount: Int,
+)
+
 /**
  * Operational repository for Section 4: Attendance & Absence Management.
  * Enforces [LocalAuthorizationGuard] AND fail-closed [TeacherScopeResolver] isolation on ALL reads,
@@ -35,6 +46,7 @@ class AttendanceRepository(
   private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
   private val idGenerator: () -> String = { UUID.randomUUID().toString() },
   private val teacherScopeResolver: TeacherScopeResolver? = null,
+  private val transactionRunner: LocalTransactionRunner = DirectLocalTransactionRunner,
 ) : AttendanceRepositoryContract {
 
   fun observeAttendanceRecords(
@@ -214,6 +226,147 @@ class AttendanceRepository(
       )
       LocalRepositoryResult.Success(id)
     }
+  }
+
+  /**
+   * Atomically records attendance for multiple unrecorded students in a single section and date.
+   * Reuses [AttendanceDao.insertRecords] inside [transactionRunner], enforces RBAC and fail-closed
+   * [TeacherScopeResolver] scope, rejects duplicate students within the same request, and NEVER
+   * overwrites pre-existing records for that date (existing records are counted as skipped).
+   */
+  suspend fun recordAttendanceBatch(
+    schoolId: String,
+    actorRole: SchoolRole,
+    actorProfileId: String,
+    sectionId: String,
+    attendanceDateIso: String,
+    entries: List<BulkAttendanceEntry>,
+    expectedAcademicYearId: String? = null,
+    expectedGradeLevelId: String? = null,
+  ): LocalRepositoryResult<BulkAttendanceResult> {
+    denyIfNotAllowed(schoolId, actorRole, actorProfileId, ModuleAction.CREATE)?.let { return it }
+    val scope = resolveWriteScopeOrDeny(schoolId, actorRole, actorProfileId, ModuleAction.CREATE)
+    if (scope is LocalRepositoryResult.Denied) return scope
+    val teacherScope = (scope as? LocalRepositoryResult.Success)?.data
+
+    val cleanDate = attendanceDateIso.trim()
+    if (!LocalDateValidator.isValidIsoDate(cleanDate)) {
+      return LocalRepositoryResult.ValidationError("صيغة التاريخ غير صالحة. استخدم YYYY-MM-DD.")
+    }
+    if (entries.isEmpty()) {
+      return LocalRepositoryResult.ValidationError("يرجى اختيار طالب واحد على الأقل لحفظ الحضور الجماعي.")
+    }
+    val seenStudentIds = HashSet<String>(entries.size)
+    for (entry in entries) {
+      if (entry.studentId.isBlank()) {
+        return LocalRepositoryResult.ValidationError("معرّف أحد الطلاب غير صالح.")
+      }
+      if (!seenStudentIds.add(entry.studentId)) {
+        return LocalRepositoryResult.ValidationError("توجد سجلات مكررة للطالب نفسه ضمن دفعة الحفظ.")
+      }
+    }
+
+    var auditAction: String? = null
+    var auditSummary: String? = null
+    var auditAllowed = true
+
+    val result = runSafeDbWrite(
+      operation = "recordAttendanceBatch",
+      onConstraint = {
+        LocalRepositoryResult.ValidationError("تعذر حفظ الدفعة بسبب وجود سجل حضور مسجل مسبقاً بتاريخ $cleanDate.")
+      },
+    ) {
+      transactionRunner.run {
+        val section = structureDao.getSectionById(schoolId, sectionId)
+          ?: return@run LocalRepositoryResult.ValidationError("الشعبة المحددة غير موجودة أو تتبع مدرسة أخرى.")
+        if (teacherScope != null && !teacherScope.allowsSection(section.id, section.academicYearId)) {
+          val denied = TeacherScopeResolver.toOutOfScopeDenied(
+            SchoolModule.ATTENDANCE_ABSENCE,
+            ModuleAction.CREATE,
+            "لا يُسمح بتسجيل الحضور الجماعي لشعبة خارج نطاق إسناد المعلم أو لعام دراسي غير حالي.",
+          )
+          auditAction = "RECORD_ATTENDANCE_BATCH"
+          auditAllowed = false
+          auditSummary = denied.reasonAr
+          return@run LocalRepositoryResult.Denied(denied)
+        }
+        if (section.isArchived) {
+          return@run LocalRepositoryResult.ValidationError("لا يمكن تسجيل الحضور في شعبة مؤرشفة.")
+        }
+        if (expectedAcademicYearId != null && section.academicYearId != expectedAcademicYearId) {
+          return@run LocalRepositoryResult.ValidationError("العام الدراسي غير متوافق مع عام الشعبة المحددة.")
+        }
+        if (expectedGradeLevelId != null && section.gradeLevelId != expectedGradeLevelId) {
+          return@run LocalRepositoryResult.ValidationError("الصف الدراسي غير متوافق مع صف الشعبة المحددة.")
+        }
+
+        val now = nowEpochMsProvider()
+        val toInsert = mutableListOf<LocalAttendanceRecordEntity>()
+        var skippedExisting = 0
+
+        for (entry in entries) {
+          val student = studentDao.getStudentById(schoolId, entry.studentId)
+            ?: return@run LocalRepositoryResult.ValidationError("أحد الطلاب المحددين غير موجود أو يتبع مدرسة أخرى.")
+          if (student.isArchived) {
+            return@run LocalRepositoryResult.ValidationError("لا يمكن تسجيل حضور للطالب المؤرشف «${student.fullName}».")
+          }
+          if (student.sectionId != section.id) {
+            return@run LocalRepositoryResult.ValidationError("الطالب «${student.fullName}» لا ينتمي إلى الشعبة المحددة.")
+          }
+          if (student.gradeLevelId != section.gradeLevelId || student.academicYearId != section.academicYearId) {
+            return@run LocalRepositoryResult.ValidationError("بيانات صف أو عام الطالب «${student.fullName}» غير متوافقة مع الشعبة.")
+          }
+          val existing = attendanceDao.findByStudentAndDate(schoolId, student.id, cleanDate)
+          if (existing != null) {
+            skippedExisting += 1
+            continue
+          }
+          toInsert += LocalAttendanceRecordEntity(
+            id = "att_${idGenerator()}",
+            schoolId = schoolId,
+            academicYearId = section.academicYearId,
+            gradeLevelId = section.gradeLevelId,
+            sectionId = section.id,
+            studentId = student.id,
+            attendanceDateIso = cleanDate,
+            status = entry.status.name,
+            note = entry.note.trim(),
+            recordedByProfileId = actorProfileId,
+            recordedByRole = actorRole.name,
+            isDemoData = false,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+          )
+        }
+
+        if (toInsert.isNotEmpty()) {
+          attendanceDao.insertRecords(toInsert)
+        }
+        auditAction = "RECORD_ATTENDANCE_BATCH"
+        auditAllowed = true
+        auditSummary = buildString {
+          append("حفظ حضور جماعي لشعبة ${section.nameAr} بتاريخ $cleanDate: ")
+          append("أُضيف ${toInsert.size} سجل")
+          if (skippedExisting > 0) {
+            append(" وتُرك $skippedExisting سجل مسجل مسبقاً دون استبدال")
+          }
+          append(".")
+        }
+        LocalRepositoryResult.Success(
+          BulkAttendanceResult(
+            insertedCount = toInsert.size,
+            skippedExistingCount = skippedExisting,
+          ),
+        )
+      }
+    }
+
+    val act = auditAction
+    val sum = auditSummary
+    if (act != null && sum != null) {
+      audit(schoolId, actorProfileId, actorRole, act, auditAllowed, sum)
+    }
+    return result
   }
 
   suspend fun updateAttendanceRecord(

@@ -195,6 +195,10 @@ class SchoolAdminRepository(
             seedVersion = schoolEntity.seedVersion,
             createdAtEpochMs = schoolEntity.createdAtEpochMs,
             updatedAtEpochMs = schoolEntity.updatedAtEpochMs,
+            schoolType = com.iraqischool.platform.local.model.SchoolType.fromWireValue(schoolEntity.schoolType)
+              ?: com.iraqischool.platform.local.model.SchoolType.GOVERNMENT,
+            schoolTypeLocked = schoolEntity.schoolTypeLocked,
+            schoolTypeConfiguredAtEpochMs = schoolEntity.schoolTypeConfiguredAtEpochMs,
           ),
           academicYears = scopedYears.map {
             LocalAcademicYear(

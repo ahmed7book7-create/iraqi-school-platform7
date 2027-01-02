@@ -62,6 +62,7 @@ data class DashboardFinanceSummary(
   val activeInvoicesCount: Int = unpaidOrPartialInvoicesCount,
   val activeInvoicesUnpaidOrPartialCount: Int = unpaidOrPartialInvoicesCount,
   val activeInvoicesOverdueCount: Int = overdueInvoicesCount,
+  val tuitionEnabled: Boolean = true,
 )
 
 data class DashboardOfficeSummary(
@@ -92,6 +93,7 @@ data class DashboardAlertItem(
   val tone: StatusTone,
   val targetModule: SchoolModule,
   val targetTabIndex: Int? = null,
+  val targetTabId: String? = null,
 )
 
 data class LocalDashboardSnapshot(
@@ -107,6 +109,7 @@ data class LocalDashboardSnapshot(
   val education: DashboardEducationSummary? = null,
   val system: DashboardSystemSummary? = null,
   val alerts: List<DashboardAlertItem> = emptyList(),
+  val schoolType: SchoolType = SchoolType.PRIVATE,
 )
 
 sealed interface LocalDashboardState {

@@ -13,14 +13,18 @@ import com.iraqischool.platform.local.model.FinanceCategoryModel
 import com.iraqischool.platform.local.model.FinanceCategoryType
 import com.iraqischool.platform.local.model.FinancialReportSummary
 import com.iraqischool.platform.local.model.FinancialVoucherModel
+import com.iraqischool.platform.local.model.HierarchicalFinancialOverviewSnapshot
 import com.iraqischool.platform.local.model.InvoiceStatus
 import com.iraqischool.platform.local.model.LocalAcademicYear
 import com.iraqischool.platform.local.model.ModuleAction
 import com.iraqischool.platform.local.model.PaymentMethod
 import com.iraqischool.platform.local.model.SchoolModule
+import com.iraqischool.platform.local.model.SchoolType
 import com.iraqischool.platform.local.model.StudentInvoiceModel
 import com.iraqischool.platform.local.model.VoucherType
 import com.iraqischool.platform.local.security.LocalPermissionPolicy
+import com.iraqischool.platform.local.security.SchoolCapabilities
+import com.iraqischool.platform.local.security.SchoolTypePolicy
 import com.iraqischool.platform.local.session.LocalSessionManager
 import com.iraqischool.platform.local.ui.LocalAppContainer
 import com.iraqischool.platform.local.ui.launchSafeMutation
@@ -41,6 +45,13 @@ enum class FinancialTab(val labelAr: String, val testTag: String) {
   INVOICES("الفواتير والأقساط", "fin_tab_invoices"),
   VOUCHERS("السندات", "fin_tab_vouchers"),
   CATEGORIES("البنود", "fin_tab_categories"),
+  HIERARCHICAL("التحصيل الهرمي", "fin_tab_hierarchical"),
+}
+
+enum class FinancialHierarchyMode {
+  SCHOOL,
+  GRADE,
+  SECTION,
 }
 
 data class FinancialUiState(
@@ -60,6 +71,14 @@ data class FinancialUiState(
   val invoices: List<StudentInvoiceModel> = emptyList(),
   val vouchers: List<FinancialVoucherModel> = emptyList(),
   val report: FinancialReportSummary = FinancialReportSummary(),
+  val schoolType: SchoolType = SchoolType.PRIVATE,
+  val capabilities: SchoolCapabilities = SchoolTypePolicy.capabilitiesFor(SchoolType.PRIVATE),
+  val hasLegacyTuitionHistory: Boolean = false,
+  val hierarchicalFinance: HierarchicalFinancialOverviewSnapshot? = null,
+  val selectedFinYearId: String? = null,
+  val finHierarchyMode: FinancialHierarchyMode = FinancialHierarchyMode.SCHOOL,
+  val selectedFinGradeId: String? = null,
+  val selectedFinSectionId: String? = null,
   val deniedMessageAr: String? = null,
   val isSaving: Boolean = false,
   val banner: UserFeedbackBanner? = null,
@@ -72,6 +91,34 @@ data class FinancialUiState(
 
   val canArchive: Boolean
     get() = LocalPermissionPolicy.isAllowed(activeRole, SchoolModule.FINANCIAL_MANAGEMENT, ModuleAction.ARCHIVE)
+
+  val isGovernmentLegacyArchive: Boolean
+    get() = !capabilities.studentInvoicesEnabled && hasLegacyTuitionHistory
+
+  val visibleTabs: List<FinancialTab>
+    get() = when {
+      capabilities.tuitionReportsEnabled -> listOf(
+        FinancialTab.REPORT,
+        FinancialTab.HIERARCHICAL,
+        FinancialTab.INVOICES,
+        FinancialTab.VOUCHERS,
+        FinancialTab.CATEGORIES,
+      )
+      capabilities.studentInvoicesEnabled || hasLegacyTuitionHistory -> listOf(
+        FinancialTab.REPORT,
+        FinancialTab.INVOICES,
+        FinancialTab.VOUCHERS,
+        FinancialTab.CATEGORIES,
+      )
+      else -> listOf(
+        FinancialTab.REPORT,
+        FinancialTab.VOUCHERS,
+        FinancialTab.CATEGORIES,
+      )
+    }
+
+  val canCancelInvoice: Boolean
+    get() = if (capabilities.studentInvoicesEnabled) canUpdate else activeRole == SchoolRole.PRINCIPAL
 
   val filteredInvoices: List<StudentInvoiceModel>
     get() {
@@ -113,6 +160,7 @@ class FinancialViewModel(
 
   private val _uiState = MutableStateFlow(FinancialUiState(todayIso = todayIsoProvider()))
   val uiState: StateFlow<FinancialUiState> = _uiState.asStateFlow()
+  private val selectedFinYearIdFlow = MutableStateFlow<String?>(null)
   private val mutationGuard = AtomicBoolean(false)
 
   init {
@@ -129,17 +177,23 @@ class FinancialViewModel(
       combine(
         foundationRepository.observePrimarySchool().filterNotNull(),
         sessionManager.sessionFlow,
-      ) { school, session -> school to session }
-        .flatMapLatest { (school, session) ->
+        selectedFinYearIdFlow,
+      ) { school, session, yearId -> Triple(school, session, yearId) }
+        .flatMapLatest { (school, session, yearId) ->
           val role = session.activeRole
           val profileId = session.activeProfileId ?: ""
           combine(
             foundationRepository.observeAcademicYears(school.id),
             financialRepository.observeFinancialSnapshot(school.id, role),
+            financialRepository.observeHierarchicalFinancialOverview(school.id, role, yearId),
             foundationRepository.observeRoleProfiles(school.id),
-          ) { years, finRes, profiles ->
+          ) { years, finRes, hierRes, profiles ->
             val snap = (finRes as? LocalRepositoryResult.Success)?.data
+            val hierSnap = (hierRes as? LocalRepositoryResult.Success)?.data
             val denied = (finRes as? LocalRepositoryResult.Denied)?.decision?.reasonAr
+              ?: (hierRes as? LocalRepositoryResult.Denied)?.decision?.reasonAr
+            val resolvedSchoolType = snap?.schoolType ?: school.schoolType
+            val resolvedCaps = snap?.capabilities ?: SchoolTypePolicy.capabilitiesFor(resolvedSchoolType)
             ObservedFinanceBundle(
               schoolId = school.id,
               role = role,
@@ -150,13 +204,33 @@ class FinancialViewModel(
               invoices = snap?.invoices.orEmpty(),
               vouchers = snap?.vouchers.orEmpty(),
               report = snap?.report ?: FinancialReportSummary(),
+              hierarchicalFinance = hierSnap,
+              selectedFinYearId = yearId,
+              schoolType = resolvedSchoolType,
+              capabilities = resolvedCaps,
+              hasLegacyTuitionHistory = snap?.hasLegacyTuitionHistory ?: false,
               deniedAr = denied,
             )
           }
         }
         .collect { b ->
           _uiState.update { current ->
-            current.copy(
+            val scopeChanged = current.schoolId.isNotBlank() &&
+              (current.schoolId != b.schoolId || current.activeRole != b.role)
+            val hier = b.hierarchicalFinance
+            val validGradeId = if (scopeChanged) null else current.selectedFinGradeId?.takeIf { gid ->
+              hier?.grades?.any { it.gradeLevelId == gid } == true
+            }
+            val validSectionId = if (scopeChanged || validGradeId == null) null else current.selectedFinSectionId?.takeIf { sid ->
+              hier?.grades?.firstOrNull { it.gradeLevelId == validGradeId }?.sections?.any { it.sectionId == sid } == true
+            }
+            val validMode = when {
+              scopeChanged -> FinancialHierarchyMode.SCHOOL
+              current.finHierarchyMode == FinancialHierarchyMode.SECTION && validSectionId != null -> FinancialHierarchyMode.SECTION
+              current.finHierarchyMode != FinancialHierarchyMode.SCHOOL && validGradeId != null -> FinancialHierarchyMode.GRADE
+              else -> FinancialHierarchyMode.SCHOOL
+            }
+            val updated = current.copy(
               isLoading = false,
               schoolId = b.schoolId,
               activeRole = b.role,
@@ -168,14 +242,109 @@ class FinancialViewModel(
               invoices = b.invoices,
               vouchers = b.vouchers,
               report = b.report,
+              hierarchicalFinance = hier,
+              selectedFinYearId = b.selectedFinYearId,
+              finHierarchyMode = validMode,
+              selectedFinGradeId = validGradeId,
+              selectedFinSectionId = validSectionId,
+              schoolType = b.schoolType,
+              capabilities = b.capabilities,
+              hasLegacyTuitionHistory = b.hasLegacyTuitionHistory,
               deniedMessageAr = b.deniedAr,
             )
+            if (updated.activeTab !in updated.visibleTabs) {
+              updated.copy(activeTab = FinancialTab.REPORT)
+            } else {
+              updated
+            }
           }
         }
     }
   }
 
-  fun selectTab(tab: FinancialTab) = _uiState.update { it.copy(activeTab = tab) }
+  fun selectTab(tab: FinancialTab) = _uiState.update { current ->
+    val target = if (tab in current.visibleTabs) tab else FinancialTab.REPORT
+    current.copy(activeTab = target)
+  }
+
+  fun openHierarchicalOverview() = _uiState.update { current ->
+    if (FinancialTab.HIERARCHICAL in current.visibleTabs) {
+      current.copy(activeTab = FinancialTab.HIERARCHICAL)
+    } else {
+      current
+    }
+  }
+
+  fun selectFinAcademicYear(yearId: String?) {
+    selectedFinYearIdFlow.value = yearId
+    _uiState.update { current ->
+      current.copy(
+        selectedFinYearId = yearId,
+        finHierarchyMode = FinancialHierarchyMode.SCHOOL,
+        selectedFinGradeId = null,
+        selectedFinSectionId = null,
+      )
+    }
+  }
+
+  fun drillIntoFinGrade(gradeId: String) = _uiState.update { current ->
+    current.copy(
+      finHierarchyMode = FinancialHierarchyMode.GRADE,
+      selectedFinGradeId = gradeId,
+      selectedFinSectionId = null,
+    )
+  }
+
+  fun drillIntoFinSection(sectionId: String) = _uiState.update { current ->
+    val resolvedGradeId = current.hierarchicalFinance
+      ?.grades
+      ?.firstOrNull { g -> g.sections.any { it.sectionId == sectionId } }
+      ?.gradeLevelId
+      ?: current.selectedFinGradeId
+    current.copy(
+      finHierarchyMode = FinancialHierarchyMode.SECTION,
+      selectedFinGradeId = resolvedGradeId,
+      selectedFinSectionId = sectionId,
+    )
+  }
+
+  fun openFinSchoolOverview() = _uiState.update { current ->
+    current.copy(
+      finHierarchyMode = FinancialHierarchyMode.SCHOOL,
+      selectedFinGradeId = null,
+      selectedFinSectionId = null,
+    )
+  }
+
+  fun navigateFinHierarchyUp(): Boolean {
+    val current = _uiState.value
+    if (current.activeTab != FinancialTab.HIERARCHICAL) return false
+    return when (current.finHierarchyMode) {
+      FinancialHierarchyMode.SECTION -> {
+        _uiState.update {
+          it.copy(
+            finHierarchyMode = if (it.selectedFinGradeId != null) FinancialHierarchyMode.GRADE else FinancialHierarchyMode.SCHOOL,
+            selectedFinSectionId = null,
+          )
+        }
+        true
+      }
+      FinancialHierarchyMode.GRADE -> {
+        openFinSchoolOverview()
+        true
+      }
+      FinancialHierarchyMode.SCHOOL -> false
+    }
+  }
+
+  fun selectTabById(tabId: String?) {
+    if (tabId.isNullOrBlank()) return
+    _uiState.update { current ->
+      val matched = current.visibleTabs.firstOrNull { it.testTag == tabId }
+      if (matched != null) current.copy(activeTab = matched) else current
+    }
+  }
+
   fun updateSearch(query: String) = _uiState.update { it.copy(searchQuery = query) }
   fun selectInvoiceStatus(status: InvoiceStatus?) = _uiState.update { it.copy(selectedInvoiceStatus = status) }
   fun selectVoucherType(type: VoucherType?) = _uiState.update { it.copy(selectedVoucherType = type) }
@@ -308,6 +477,11 @@ class FinancialViewModel(
     val invoices: List<StudentInvoiceModel>,
     val vouchers: List<FinancialVoucherModel>,
     val report: FinancialReportSummary,
+    val hierarchicalFinance: HierarchicalFinancialOverviewSnapshot?,
+    val selectedFinYearId: String?,
+    val schoolType: SchoolType,
+    val capabilities: SchoolCapabilities,
+    val hasLegacyTuitionHistory: Boolean,
     val deniedAr: String?,
   )
 

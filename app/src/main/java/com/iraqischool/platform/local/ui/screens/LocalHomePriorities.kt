@@ -1,6 +1,5 @@
 package com.iraqischool.platform.local.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +13,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.NavigateNext
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -27,6 +29,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.iraqischool.platform.core.model.SchoolRole
 import com.iraqischool.platform.local.model.IqdMoneyUtils
 import com.iraqischool.platform.local.model.LocalDashboardSnapshot
@@ -39,7 +42,6 @@ import com.iraqischool.platform.ui.components.DomainIconBadge
 import com.iraqischool.platform.ui.components.SectionHeader
 import com.iraqischool.platform.ui.components.StandardStatusBadge
 import com.iraqischool.platform.ui.components.StatusTone
-import com.iraqischool.platform.ui.theme.AppBorderWidth
 import com.iraqischool.platform.ui.theme.AppComponentSizes
 import com.iraqischool.platform.ui.theme.AppRadii
 import com.iraqischool.platform.ui.theme.AppSpacing
@@ -72,6 +74,34 @@ internal fun buildTodayPriorities(snapshot: LocalDashboardSnapshot): List<TodayP
 
   when (role) {
     SchoolRole.PRINCIPAL -> {
+      snapshot.attendance?.let { att ->
+        if (att.todayTotal == 0) {
+          addIfAllowed(
+            TodayPriorityItem(
+              id = "principal_today_attendance_missing",
+              titleAr = "لم يُسجّل حضور اليوم بعد",
+              countLabel = "اليوم",
+              subtitleAr = att.latestRecordedDateIso?.let { "آخر تسجيل: $it" }
+                ?: "اضغط للانتقال إلى الغياب والحضور",
+              tone = StatusTone.WARNING,
+              icon = AppIcons.attendance,
+              targetRequest = LocalModuleRequest(SchoolModule.ATTENDANCE_ABSENCE),
+            ),
+          )
+        } else if (att.todayAbsent > 0) {
+          addIfAllowed(
+            TodayPriorityItem(
+              id = "principal_today_absent",
+              titleAr = "حالات غياب مسجلة اليوم",
+              countLabel = "${att.todayAbsent}",
+              subtitleAr = "من أصل ${att.todayTotal} سجل حضور اليوم",
+              tone = StatusTone.WARNING,
+              icon = AppIcons.attendance,
+              targetRequest = LocalModuleRequest(SchoolModule.ATTENDANCE_ABSENCE),
+            ),
+          )
+        }
+      }
       snapshot.grades?.takeIf { it.awaitingApprovalCount > 0 }?.let { gr ->
         addIfAllowed(
           TodayPriorityItem(
@@ -199,7 +229,7 @@ internal fun buildTodayPriorities(snapshot: LocalDashboardSnapshot): List<TodayP
         addIfAllowed(
           TodayPriorityItem(
             id = "school_tasks",
-            titleAr = "مهام متأخرة (نطاق المدرسة)",
+            titleAr = "مهام المدرسة المتأخرة",
             countLabel = "${tk.overdueTasks}",
             subtitleAr = "معروضة على مستوى المدرسة • ${tk.openTasks} مفتوحة",
             tone = StatusTone.WARNING,
@@ -240,7 +270,7 @@ internal fun buildTodayPriorities(snapshot: LocalDashboardSnapshot): List<TodayP
     }
 
     SchoolRole.ACCOUNTANT -> {
-      snapshot.finance?.takeIf { it.overdueInvoicesCount > 0 }?.let { fin ->
+      snapshot.finance?.takeIf { it.tuitionEnabled && it.overdueInvoicesCount > 0 }?.let { fin ->
         addIfAllowed(
           TodayPriorityItem(
             id = "overdue_invoices",
@@ -249,11 +279,14 @@ internal fun buildTodayPriorities(snapshot: LocalDashboardSnapshot): List<TodayP
             subtitleAr = "مستحقة: ${IqdMoneyUtils.formatIqd(fin.totalOutstandingIqd)}",
             tone = StatusTone.ERROR,
             icon = AppIcons.receipt,
-            targetRequest = LocalModuleRequest(SchoolModule.FINANCIAL_MANAGEMENT, initialTabIndex = 1),
+            targetRequest = LocalModuleRequest(
+              module = SchoolModule.FINANCIAL_MANAGEMENT,
+              initialTabId = "fin_tab_invoices",
+            ),
           ),
         )
       }
-      snapshot.finance?.takeIf { it.unpaidOrPartialInvoicesCount > 0 }?.let { fin ->
+      snapshot.finance?.takeIf { it.tuitionEnabled && it.unpaidOrPartialInvoicesCount > 0 }?.let { fin ->
         addIfAllowed(
           TodayPriorityItem(
             id = "unpaid_invoices",
@@ -262,7 +295,10 @@ internal fun buildTodayPriorities(snapshot: LocalDashboardSnapshot): List<TodayP
             subtitleAr = "متابعة السندات والتحصيل",
             tone = StatusTone.WARNING,
             icon = AppIcons.finance,
-            targetRequest = LocalModuleRequest(SchoolModule.FINANCIAL_MANAGEMENT, initialTabIndex = 1),
+            targetRequest = LocalModuleRequest(
+              module = SchoolModule.FINANCIAL_MANAGEMENT,
+              initialTabId = "fin_tab_invoices",
+            ),
           ),
         )
       }
@@ -286,7 +322,7 @@ internal fun buildTodayPriorities(snapshot: LocalDashboardSnapshot): List<TodayP
         addIfAllowed(
           TodayPriorityItem(
             id = "tech_overdue_tasks",
-            titleAr = "مهام تشغيلية متأخرة (نطاق المدرسة)",
+            titleAr = "مهام تشغيلية متأخرة",
             countLabel = "${tk.overdueTasks}",
             subtitleAr = "من أصل ${tk.openTasks} مهمة مفتوحة بالمدرسة",
             tone = StatusTone.WARNING,
@@ -315,24 +351,23 @@ internal fun TodayPrioritiesSection(
     verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
   ) {
     SectionHeader(
-      title = "أولويات اليوم والإجراءات المعلّقة",
+      title = "صندوق الأولويات",
       subtitle = if (priorities.isEmpty()) {
         "كل الإجراءات العاجلة مكتملة ضمن صلاحياتك."
       } else {
-        "ابدأ بأكثر المهام تأثيراً على سير اليوم."
+        "أهم ${priorities.size} أولويات قابلة للتصرف الآن."
       },
     )
     if (priorities.isEmpty()) {
       Surface(
-        color = statusColors.successContainer.copy(alpha = 0.55f),
+        color = statusColors.successContainer.copy(alpha = 0.45f),
         shape = RoundedCornerShape(AppRadii.card),
-        border = BorderStroke(AppBorderWidth.hairline, statusColors.success.copy(alpha = 0.25f)),
         modifier = Modifier
           .fillMaxWidth()
           .testTag("dashboard_priorities_empty"),
       ) {
         Row(
-          modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm + AppSpacing.xxs),
+          modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm + AppSpacing.xs),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
         ) {
@@ -351,66 +386,80 @@ internal fun TodayPrioritiesSection(
         }
       }
     } else {
-      priorities.forEach { item ->
-        val (tint, container) = when (item.tone) {
-          StatusTone.ERROR -> statusColors.error to statusColors.errorContainer
-          StatusTone.WARNING -> statusColors.warning to statusColors.warningContainer
-          StatusTone.SUCCESS -> statusColors.success to statusColors.successContainer
-          else -> statusColors.info to statusColors.infoContainer
-        }
-        Surface(
-          color = MaterialTheme.colorScheme.surfaceContainerLowest,
-          shape = RoundedCornerShape(AppRadii.card),
-          border = BorderStroke(AppBorderWidth.hairline, tint.copy(alpha = 0.35f)),
-          modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = AppComponentSizes.minTouchTarget)
-            .clip(RoundedCornerShape(AppRadii.card))
-            .clickable { onPriorityClick(item) }
-            .testTag("dashboard_priority_${item.id}"),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm + AppSpacing.xxs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
-          ) {
-            Box(
+      Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        tonalElevation = 1.dp,
+        shape = RoundedCornerShape(AppRadii.domainCard),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+          priorities.forEachIndexed { index, item ->
+            val (tint, container) = when (item.tone) {
+              StatusTone.ERROR -> statusColors.error to statusColors.errorContainer
+              StatusTone.WARNING -> statusColors.warning to statusColors.warningContainer
+              StatusTone.SUCCESS -> statusColors.success to statusColors.successContainer
+              else -> statusColors.info to statusColors.infoContainer
+            }
+            if (index > 0) {
+              HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                modifier = Modifier.padding(horizontal = AppSpacing.md),
+              )
+            }
+            Row(
               modifier = Modifier
-                .size(AppComponentSizes.iconBadgeSm)
-                .clip(RoundedCornerShape(AppRadii.small))
-                .background(container),
-              contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                .heightIn(min = AppComponentSizes.cardMinHeight)
+                .clickable { onPriorityClick(item) }
+                .padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm + AppSpacing.xxs)
+                .testTag("dashboard_priority_${item.id}"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
             ) {
+              Box(
+                modifier = Modifier
+                  .size(AppComponentSizes.iconBadgeSm)
+                  .clip(RoundedCornerShape(AppRadii.small))
+                  .background(container),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = item.icon,
+                  contentDescription = null,
+                  tint = tint,
+                  modifier = Modifier.size(AppComponentSizes.iconMd),
+                )
+              }
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs),
+              ) {
+                Text(
+                  text = item.titleAr,
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = item.subtitleAr,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              StandardStatusBadge(
+                label = item.countLabel,
+                tone = item.tone,
+              )
               Icon(
-                imageVector = item.icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(AppComponentSizes.iconMd),
+                imageVector = Icons.AutoMirrored.Outlined.NavigateNext,
+                contentDescription = "فتح ${item.titleAr}",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(AppComponentSizes.iconSm),
               )
             }
-            Column(
-              modifier = Modifier.weight(1f),
-              verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs),
-            ) {
-              Text(
-                text = item.titleAr,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = item.subtitleAr,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            StandardStatusBadge(
-              label = item.countLabel,
-              tone = item.tone,
-            )
           }
         }
       }
@@ -419,7 +468,7 @@ internal fun TodayPrioritiesSection(
 }
 
 /**
- * Compact 2x2 grid of quick actions for the active role (reduces home scroll clutter in C3).
+ * Compact 2x2 grid of calm borderless quick actions for the active role.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -441,8 +490,8 @@ internal fun CompactQuickActionsGrid(
       val palette = domainPaletteForCategory(spec.category, IraqiThemeTokens.domainColors)
       Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        tonalElevation = 1.dp,
         shape = RoundedCornerShape(AppRadii.card),
-        border = BorderStroke(AppBorderWidth.hairline, palette.accent.copy(alpha = 0.28f)),
         modifier = Modifier
           .weight(1f)
           .heightIn(min = AppComponentSizes.cardMinHeight)

@@ -84,10 +84,18 @@ fun CreateCategoryDialog(
   onConfirm: (code: String, nameAr: String, type: FinanceCategoryType, description: String) -> Unit,
   isSaving: Boolean = false,
   externalErrorAr: String? = null,
+  allowedCategoryTypes: List<FinanceCategoryType> = FinanceCategoryType.entries,
 ) {
+  val safeTypes = remember(allowedCategoryTypes) {
+    allowedCategoryTypes.ifEmpty { listOf(FinanceCategoryType.INCOME, FinanceCategoryType.EXPENSE) }
+  }
   var code by remember { mutableStateOf("") }
   var nameAr by remember { mutableStateOf("") }
-  var type by remember { mutableStateOf(FinanceCategoryType.EXPENSE) }
+  var type by remember(safeTypes) {
+    mutableStateOf(
+      if (FinanceCategoryType.EXPENSE in safeTypes) FinanceCategoryType.EXPENSE else safeTypes.first(),
+    )
+  }
   var desc by remember { mutableStateOf("") }
   var errorText by remember { mutableStateOf<String?>(null) }
 
@@ -119,10 +127,11 @@ fun CreateCategoryDialog(
         FinDropdownField(
           label = "نوع البند",
           selectedLabel = type.labelAr,
-          items = FinanceCategoryType.entries,
+          items = safeTypes,
           itemLabel = { it.labelAr },
           onSelect = { type = it; errorText = null },
           enabled = !isSaving,
+          modifier = Modifier.testTag("fin_cat_type_dropdown"),
         )
         OutlinedTextField(
           value = desc,
@@ -383,13 +392,18 @@ fun CreateGeneralVoucherDialog(
   ) -> Unit,
   isSaving: Boolean = false,
   externalErrorAr: String? = null,
+  allowTuitionCategories: Boolean = true,
 ) {
   var yearId by remember { mutableStateOf(academicYears.firstOrNull { it.isCurrent }?.id ?: academicYears.firstOrNull()?.id.orEmpty()) }
   var vType by remember { mutableStateOf(VoucherType.PAYMENT) }
-  val validCats = remember(categories, vType) {
+  val validCats = remember(categories, vType, allowTuitionCategories) {
     categories.filter {
-      !it.isArchived && if (vType == VoucherType.PAYMENT) it.categoryType == FinanceCategoryType.EXPENSE
-      else it.categoryType != FinanceCategoryType.EXPENSE
+      !it.isArchived && if (vType == VoucherType.PAYMENT) {
+        it.categoryType == FinanceCategoryType.EXPENSE
+      } else {
+        it.categoryType != FinanceCategoryType.EXPENSE &&
+          (allowTuitionCategories || it.categoryType != FinanceCategoryType.TUITION_FEE)
+      }
     }
   }
   var categoryId by remember(validCats) { mutableStateOf(validCats.firstOrNull()?.id.orEmpty()) }

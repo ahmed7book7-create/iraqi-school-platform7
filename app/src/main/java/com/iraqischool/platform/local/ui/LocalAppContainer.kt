@@ -112,6 +112,7 @@ class LocalAppContainer(context: Context) {
     studentDao = localDatabase.studentDao(),
     attendanceDao = localDatabase.attendanceDao(),
     teacherScopeResolver = teacherScopeResolver,
+    transactionRunner = transactionRunner,
   )
 
   val gradesExamsRepository: GradesExamsRepository = GradesExamsRepository(
@@ -143,6 +144,7 @@ class LocalAppContainer(context: Context) {
     schoolDao = localDatabase.localSchoolDao(),
     studentDao = localDatabase.studentDao(),
     financeDao = localDatabase.financeDao(),
+    structureDao = localDatabase.schoolStructureDao(),
   )
 
   val educationalToolsRepository: EducationalToolsRepository = EducationalToolsRepository(
@@ -170,6 +172,7 @@ class LocalAppContainer(context: Context) {
     financeDao = localDatabase.financeDao(),
     toolsDao = localDatabase.educationalToolsDao(),
     officeDao = localDatabase.digitalOfficeDao(),
+    teacherScopeResolver = teacherScopeResolver,
   )
 
   val dashboardRepository: LocalDashboardRepository = LocalDashboardRepository(

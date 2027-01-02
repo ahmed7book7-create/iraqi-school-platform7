@@ -20,27 +20,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Category
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Payments
-import androidx.compose.material.icons.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -55,17 +49,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.iraqischool.platform.local.model.FinanceCategoryModel
 import com.iraqischool.platform.local.model.FinancialVoucherModel
 import com.iraqischool.platform.local.model.InvoiceStatus
 import com.iraqischool.platform.local.model.IqdMoneyUtils
 import com.iraqischool.platform.local.model.StudentInvoiceModel
-import com.iraqischool.platform.local.model.VoucherStatus
 import com.iraqischool.platform.local.model.VoucherType
-import com.iraqischool.platform.local.session.LocalSessionManager
-import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
-import com.iraqischool.platform.ui.arabicLabel
 import com.iraqischool.platform.ui.components.AppIcons
 import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
@@ -73,7 +64,14 @@ import com.iraqischool.platform.ui.components.GamifiedEmptyState
 import com.iraqischool.platform.ui.components.PlatformTopBar
 import com.iraqischool.platform.ui.components.RoleBadgePill
 import com.iraqischool.platform.ui.components.SecurityNoticeCard
+import com.iraqischool.platform.ui.components.StandardFilterChip
 import com.iraqischool.platform.ui.components.StandardLoadingState
+import com.iraqischool.platform.ui.components.StandardSearchField
+import com.iraqischool.platform.ui.theme.AppBorderWidth
+import com.iraqischool.platform.ui.theme.AppComponentSizes
+import com.iraqischool.platform.ui.theme.AppNumericTypography
+import com.iraqischool.platform.ui.theme.AppRadii
+import com.iraqischool.platform.ui.theme.AppSpacing
 import com.iraqischool.platform.ui.theme.IraqiThemeTokens
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -82,8 +80,14 @@ fun FinancialScreen(
   state: FinancialUiState,
   onBackClick: () -> Unit,
   viewModel: FinancialViewModel,
+  onOpenStudentStatement: ((studentId: String) -> Unit)? = null,
 ) {
-  BackHandler(onBack = onBackClick)
+  val handleBack: () -> Unit = {
+    if (!viewModel.navigateFinHierarchyUp()) {
+      onBackClick()
+    }
+  }
+  BackHandler(onBack = handleBack)
   var showCreateCategory by remember { mutableStateOf(false) }
   var showCreateInvoice by remember { mutableStateOf(false) }
   var showCreateVoucher by remember { mutableStateOf(false) }
@@ -91,12 +95,15 @@ fun FinancialScreen(
   var cancellingInvoice by remember { mutableStateOf<StudentInvoiceModel?>(null) }
   var reversingVoucher by remember { mutableStateOf<FinancialVoucherModel?>(null) }
   var dialogErrorAr by remember { mutableStateOf<String?>(null) }
+  var hierStudentSearch by remember { mutableStateOf("") }
+  var hierStudentFilter by remember { mutableStateOf(FinancialStudentFilter.ALL) }
   val domain = IraqiThemeTokens.domainColors.adminFinance
 
   if (showCreateCategory) {
     CreateCategoryDialog(
       isSaving = state.isSaving,
       externalErrorAr = dialogErrorAr,
+      allowedCategoryTypes = state.capabilities.allowedNewCategoryTypes,
       onDismiss = {
         if (!state.isSaving) {
           showCreateCategory = false
@@ -159,6 +166,7 @@ fun FinancialScreen(
       categories = state.categories,
       isSaving = state.isSaving,
       externalErrorAr = dialogErrorAr,
+      allowTuitionCategories = state.capabilities.tuitionFeesEnabled,
       onDismiss = {
         if (!state.isSaving) {
           showCreateVoucher = false
@@ -273,9 +281,14 @@ fun FinancialScreen(
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.navigationBars,
-    topBar = { PlatformTopBar(title = "الإدارة المالية • ${state.activeRole.arabicLabel()}", onBackClick = onBackClick) },
+    topBar = { PlatformTopBar(title = "الإدارة المالية", onBackClick = handleBack) },
     floatingActionButton = {
-      if (state.deniedMessageAr == null && !state.isLoading && state.canCreate && state.activeTab != FinancialTab.REPORT) {
+      val fabAllowedForTab = when (state.activeTab) {
+        FinancialTab.REPORT, FinancialTab.HIERARCHICAL -> false
+        FinancialTab.INVOICES -> state.capabilities.studentInvoicesEnabled
+        FinancialTab.VOUCHERS, FinancialTab.CATEGORIES -> true
+      }
+      if (state.deniedMessageAr == null && !state.isLoading && state.canCreate && fabAllowedForTab) {
         FloatingActionButton(
           onClick = {
             dialogErrorAr = null
@@ -283,9 +296,11 @@ fun FinancialScreen(
               FinancialTab.INVOICES -> showCreateInvoice = true
               FinancialTab.VOUCHERS -> showCreateVoucher = true
               FinancialTab.CATEGORIES -> showCreateCategory = true
-              FinancialTab.REPORT -> Unit
+              FinancialTab.REPORT, FinancialTab.HIERARCHICAL -> Unit
             }
           },
+          containerColor = domain.text,
+          contentColor = domain.onFilled,
           modifier = Modifier.testTag("fin_fab_add"),
         ) {
           Icon(Icons.Outlined.Add, contentDescription = "إضافة")
@@ -304,7 +319,6 @@ fun FinancialScreen(
             modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR)
             SecurityNoticeCard(icon = Icons.Outlined.Lock, text = state.deniedMessageAr)
             OutlinedButton(
               onClick = onBackClick,
@@ -313,35 +327,64 @@ fun FinancialScreen(
           }
         }
         else -> {
-          Column(modifier = Modifier.fillMaxSize().widthIn(max = 700.dp)) {
-            PrimaryTabRow(selectedTabIndex = state.activeTab.ordinal) {
-              FinancialTab.entries.forEach { tab ->
+          Column(modifier = Modifier.fillMaxSize().widthIn(max = AppComponentSizes.contentMaxWidth)) {
+            val selectedTabIdx = state.visibleTabs.indexOf(state.activeTab).coerceAtLeast(0)
+            PrimaryScrollableTabRow(
+              selectedTabIndex = selectedTabIdx,
+              edgePadding = AppSpacing.screenHorizontal,
+              modifier = Modifier.fillMaxWidth().testTag("fin_tabs_row"),
+            ) {
+              state.visibleTabs.forEach { tab ->
+                val tabLabel = if (tab == FinancialTab.INVOICES && state.isGovernmentLegacyArchive) {
+                  "أرشيف الأقساط"
+                } else {
+                  tab.labelAr
+                }
                 Tab(
                   selected = state.activeTab == tab,
                   onClick = { viewModel.selectTab(tab) },
-                  text = { Text(tab.labelAr) },
-                  modifier = Modifier.testTag(tab.testTag),
+                  text = {
+                    Text(
+                      text = tabLabel,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  },
+                  modifier = Modifier
+                    .heightIn(min = AppComponentSizes.minTouchTarget)
+                    .testTag(tab.testTag),
                 )
               }
             }
 
             LazyColumn(
               modifier = Modifier.fillMaxSize().testTag("fin_list"),
-              contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-              verticalArrangement = Arrangement.spacedBy(12.dp),
+              contentPadding = PaddingValues(
+                horizontal = AppSpacing.screenHorizontal,
+                vertical = AppSpacing.screenVertical,
+              ),
+              verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
             ) {
-              item { PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR) }
               item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
               item {
                 SecurityNoticeCard(
                   icon = Icons.Outlined.Lock,
-                  text = "محاسبة محلية بالدينار العراقي (IQD صحيح دون تقريب عشري) • لا توجد بوابات دفع إلكتروني • ممنوع حذف السندات المعتمدة (العكس الموثق فقط).",
+                  text = "${state.schoolType.labelAr} • العملة المعتمدة: الدينار العراقي (د.ع) • لا تُحذف السندات المعتمدة؛ تُصحَّح بسند عكسي موثق.",
                 )
               }
 
               when (state.activeTab) {
                 FinancialTab.REPORT -> {
-                  item { FinancialReportCards(state) }
+                  item {
+                    FinancialReportCards(
+                      state = state,
+                      onOpenHierarchical = if (state.capabilities.tuitionReportsEnabled) {
+                        { viewModel.openHierarchicalOverview() }
+                      } else {
+                        null
+                      },
+                    )
+                  }
                   item {
                     DomainSectionHeader(
                       title = "تفصيل المجاميع حسب البنود المالية",
@@ -363,51 +406,150 @@ fun FinancialScreen(
                     items(state.report.categoryTotals, key = { it.categoryId }) { row ->
                       Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        shape = MaterialTheme.shapes.medium,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = RoundedCornerShape(AppRadii.medium),
+                        border = BorderStroke(AppBorderWidth.hairline, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth(),
                       ) {
-                        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                          Column(modifier = Modifier.weight(1f)) {
-                            Text(row.categoryNameAr, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text("${row.categoryType.labelAr} • ${row.entriesCount} سند معتمد", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                          modifier = Modifier.padding(AppSpacing.cardPaddingCompact),
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                        ) {
+                          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs)) {
+                            Text(
+                              text = row.categoryNameAr,
+                              style = MaterialTheme.typography.titleSmall,
+                              fontWeight = FontWeight.SemiBold,
+                              maxLines = 1,
+                              overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                              text = "${row.categoryType.labelAr} • ${row.entriesCount} سند معتمد",
+                              style = MaterialTheme.typography.bodySmall,
+                              color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                           }
-                          Text(IqdMoneyUtils.formatIqd(row.postedTotalIqd), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                          Text(
+                            text = IqdMoneyUtils.formatIqd(row.postedTotalIqd),
+                            style = AppNumericTypography.tableCell,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                          )
                         }
                       }
                     }
                   }
                 }
+                FinancialTab.HIERARCHICAL -> {
+                  hierarchicalFinancialOverviewItems(
+                    snapshot = state.hierarchicalFinance,
+                    mode = state.finHierarchyMode,
+                    selectedGradeId = state.selectedFinGradeId,
+                    selectedSectionId = state.selectedFinSectionId,
+                    studentSearchQuery = hierStudentSearch,
+                    studentFilter = hierStudentFilter,
+                    onSelectYear = { yearId ->
+                      hierStudentSearch = ""
+                      hierStudentFilter = FinancialStudentFilter.ALL
+                      viewModel.selectFinAcademicYear(yearId)
+                    },
+                    onOpenSchool = {
+                      hierStudentSearch = ""
+                      hierStudentFilter = FinancialStudentFilter.ALL
+                      viewModel.openFinSchoolOverview()
+                    },
+                    onOpenGrade = { gradeId ->
+                      hierStudentSearch = ""
+                      hierStudentFilter = FinancialStudentFilter.ALL
+                      viewModel.drillIntoFinGrade(gradeId)
+                    },
+                    onOpenSection = { sectionId ->
+                      hierStudentSearch = ""
+                      hierStudentFilter = FinancialStudentFilter.ALL
+                      viewModel.drillIntoFinSection(sectionId)
+                    },
+                    onNavigateUp = {
+                      hierStudentSearch = ""
+                      hierStudentFilter = FinancialStudentFilter.ALL
+                      viewModel.navigateFinHierarchyUp()
+                    },
+                    onStudentSearchChange = { hierStudentSearch = it },
+                    onSelectStudentFilter = { hierStudentFilter = it },
+                    onOpenStudentStatement = onOpenStudentStatement,
+                  )
+                }
                 FinancialTab.INVOICES -> {
-                  item { FinanceSearchField(state.searchQuery, viewModel::updateSearch, "بحث برقم الفاتورة أو اسم الطالب") }
-                  item {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      FilterChip(
-                        selected = state.selectedInvoiceStatus == null,
-                        onClick = { viewModel.selectInvoiceStatus(null) },
-                        label = { Text("الكل") },
-                        modifier = Modifier.height(48.dp),
-                      )
-                      InvoiceStatus.entries.forEach { st ->
-                        FilterChip(
-                          selected = state.selectedInvoiceStatus == st,
-                          onClick = { viewModel.selectInvoiceStatus(st) },
-                          label = { Text(st.labelAr) },
-                          modifier = Modifier.height(48.dp),
-                        )
-                      }
-                      FilterChip(
-                        selected = state.showArchived,
-                        onClick = { viewModel.toggleShowArchived(!state.showArchived) },
-                        label = { Text("المؤرشفة") },
-                        modifier = Modifier.height(48.dp),
+                  if (state.isGovernmentLegacyArchive) {
+                    item {
+                      SecurityNoticeCard(
+                        icon = Icons.Outlined.Lock,
+                        text = "أرشيف الأقساط التاريخي (للقراءة فقط): تُحفظ جميع الفواتير السابقة كما هي دون السماح بإصدار فواتير أو دفعات جديدة. يقتصر إلغاء الفاتورة غير المدفوعة على المدير فقط مع ذكر السبب، بينما يبقى العكس المحاسبي للسندات متاحاً وفق الصلاحيات.",
+                        modifier = Modifier.testTag("fin_legacy_archive_notice"),
                       )
                     }
                   }
+                  item {
+                    StandardSearchField(
+                      query = state.searchQuery,
+                      onQueryChange = viewModel::updateSearch,
+                      placeholder = "بحث برقم الفاتورة أو اسم الطالب…",
+                      testTagPrefix = "fin_search",
+                    )
+                  }
+                  item {
+                    val hasInvoiceChipFilters = state.selectedInvoiceStatus != null || state.showArchived
+                    LazyRow(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      item(key = "inv_all") {
+                        StandardFilterChip(
+                          label = "الكل",
+                          selected = state.selectedInvoiceStatus == null,
+                          onClick = { viewModel.selectInvoiceStatus(null) },
+                          modifier = Modifier.testTag("fin_invoice_status_chip_all"),
+                        )
+                      }
+                      items(InvoiceStatus.entries, key = { it.name }) { st ->
+                        StandardFilterChip(
+                          label = st.labelAr,
+                          selected = state.selectedInvoiceStatus == st,
+                          onClick = { viewModel.selectInvoiceStatus(st) },
+                          modifier = Modifier.testTag("fin_invoice_status_chip_${st.name}"),
+                        )
+                      }
+                      item(key = "inv_archived") {
+                        StandardFilterChip(
+                          label = "المؤرشفة",
+                          selected = state.showArchived,
+                          leadingIcon = Icons.Outlined.Archive,
+                          onClick = { viewModel.toggleShowArchived(!state.showArchived) },
+                          modifier = Modifier.testTag("fin_invoice_archived_chip"),
+                        )
+                      }
+                      if (hasInvoiceChipFilters) {
+                        item(key = "inv_reset") {
+                          TextButton(
+                            onClick = {
+                              viewModel.selectInvoiceStatus(null)
+                              if (state.showArchived) viewModel.toggleShowArchived(false)
+                            },
+                            modifier = Modifier
+                              .heightIn(min = AppComponentSizes.minTouchTarget)
+                              .testTag("fin_invoice_reset_filters_button"),
+                          ) {
+                            Text("مسح الفلاتر")
+                          }
+                        }
+                      }
+                    }
+                  }
                   val hasInvoiceFilters = state.searchQuery.isNotBlank() || state.selectedInvoiceStatus != null || state.showArchived
+                  val canCreateNewInvoice = state.canCreate && state.capabilities.studentInvoicesEnabled
                   item {
                     DomainSectionHeader(
-                      title = "الفواتير والأقساط",
+                      title = if (state.isGovernmentLegacyArchive) "أرشيف الأقساط التاريخي" else "الفواتير والأقساط",
                       domainPalette = domain,
                       icon = AppIcons.receipt,
                       trailingCountLabel = "${state.filteredInvoices.size} فاتورة",
@@ -419,6 +561,8 @@ fun FinancialScreen(
                         title = "لا توجد فواتير مطابقة",
                         description = if (hasInvoiceFilters) {
                           "جرّب مسح البحث أو تغيير حالة الفاتورة المعروضة."
+                        } else if (state.isGovernmentLegacyArchive) {
+                          "لا توجد فواتير مؤرشفة مطابقة للتصفية الحالية."
                         } else {
                           "ابدأ بإصدار أول فاتورة أو قسط دراسي للطلاب."
                         },
@@ -426,7 +570,7 @@ fun FinancialScreen(
                         domainPalette = domain,
                         actionLabel = when {
                           hasInvoiceFilters -> "مسح التصفية"
-                          state.canCreate -> "إصدار فاتورة"
+                          canCreateNewInvoice -> "إصدار فاتورة"
                           else -> null
                         },
                         onActionClick = when {
@@ -437,7 +581,7 @@ fun FinancialScreen(
                               if (state.showArchived) viewModel.toggleShowArchived(false)
                             }
                           }
-                          state.canCreate -> {
+                          canCreateNewInvoice -> {
                             { dialogErrorAr = null; showCreateInvoice = true }
                           }
                           else -> null
@@ -446,35 +590,61 @@ fun FinancialScreen(
                     }
                   } else {
                     items(state.filteredInvoices, key = { it.id }) { inv ->
-                      InvoiceCard(
+                      FinancialInvoiceCard(
                         invoice = inv,
-                        canCreate = state.canCreate,
-                        canUpdate = state.canUpdate,
+                        canPay = canCreateNewInvoice,
+                        canCancel = state.canCancelInvoice,
                         canArchive = state.canArchive,
                         onPay = { dialogErrorAr = null; payingInvoice = inv },
                         onCancel = { dialogErrorAr = null; cancellingInvoice = inv },
                         onToggleArchive = { viewModel.setInvoiceArchived(inv.id, !inv.isArchived) },
+                        onOpenStudentStatement = onOpenStudentStatement?.let { open -> { open(inv.studentId) } },
                       )
                     }
                   }
                 }
                 FinancialTab.VOUCHERS -> {
-                  item { FinanceSearchField(state.searchQuery, viewModel::updateSearch, "بحث برقم السند أو الجهة أو البند") }
                   item {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      FilterChip(
-                        selected = state.selectedVoucherType == null,
-                        onClick = { viewModel.selectVoucherType(null) },
-                        label = { Text("الكل") },
-                        modifier = Modifier.height(48.dp),
-                      )
-                      VoucherType.entries.forEach { vt ->
-                        FilterChip(
+                    StandardSearchField(
+                      query = state.searchQuery,
+                      onQueryChange = viewModel::updateSearch,
+                      placeholder = "بحث برقم السند أو الجهة أو البند…",
+                      testTagPrefix = "fin_search",
+                    )
+                  }
+                  item {
+                    LazyRow(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      item(key = "vch_all") {
+                        StandardFilterChip(
+                          label = "الكل",
+                          selected = state.selectedVoucherType == null,
+                          onClick = { viewModel.selectVoucherType(null) },
+                          modifier = Modifier.testTag("fin_voucher_type_chip_all"),
+                        )
+                      }
+                      items(VoucherType.entries, key = { it.name }) { vt ->
+                        StandardFilterChip(
+                          label = vt.labelAr,
                           selected = state.selectedVoucherType == vt,
                           onClick = { viewModel.selectVoucherType(vt) },
-                          label = { Text(vt.labelAr) },
-                          modifier = Modifier.height(48.dp),
+                          modifier = Modifier.testTag("fin_voucher_type_chip_${vt.name}"),
                         )
+                      }
+                      if (state.selectedVoucherType != null) {
+                        item(key = "vch_reset") {
+                          TextButton(
+                            onClick = { viewModel.selectVoucherType(null) },
+                            modifier = Modifier
+                              .heightIn(min = AppComponentSizes.minTouchTarget)
+                              .testTag("fin_voucher_reset_filters_button"),
+                          ) {
+                            Text("مسح الفلاتر")
+                          }
+                        }
                       }
                     }
                   }
@@ -519,12 +689,19 @@ fun FinancialScreen(
                     }
                   } else {
                     items(state.filteredVouchers, key = { it.id }) { vch ->
-                      VoucherCard(
+                      val canLinkStudent = vch.studentId != null &&
+                        (state.capabilities.studentInvoicesEnabled || state.hasLegacyTuitionHistory)
+                      FinancialVoucherCard(
                         voucher = vch,
                         canUpdate = state.canUpdate,
                         canArchive = state.canArchive,
                         onReverse = { dialogErrorAr = null; reversingVoucher = vch },
                         onToggleArchive = { viewModel.setVoucherArchived(vch.id, !vch.isArchived) },
+                        onOpenStudentStatement = if (canLinkStudent) {
+                          onOpenStudentStatement?.let { open -> { open(vch.studentId!!) } }
+                        } else {
+                          null
+                        },
                       )
                     }
                   }
@@ -542,7 +719,11 @@ fun FinancialScreen(
                     item {
                       GamifiedEmptyState(
                         title = "لا توجد بنود مالية مسجلة",
-                        description = "أضف بنود الإيرادات والمصروفات لتصنيف الفواتير والسندات.",
+                        description = if (state.capabilities.studentInvoicesEnabled) {
+                          "أضف بنود الإيرادات والمصروفات لتصنيف الفواتير والسندات."
+                        } else {
+                          "أضف بنود الإيرادات والمصروفات العامة لتصنيف السندات."
+                        },
                         icon = Icons.Outlined.Category,
                         domainPalette = domain,
                         actionLabel = if (state.canCreate) "إضافة بند مالي" else null,
@@ -566,42 +747,54 @@ fun FinancialScreen(
 }
 
 @Composable
-private fun FinanceSearchField(query: String, onQueryChange: (String) -> Unit, label: String) {
-  OutlinedTextField(
-    value = query,
-    onValueChange = onQueryChange,
-    singleLine = true,
-    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-    trailingIcon = if (query.isNotEmpty()) {
-      {
-        IconButton(onClick = { onQueryChange("") }) {
-          Icon(Icons.Outlined.Close, contentDescription = "مسح")
-        }
-      }
-    } else null,
-    label = { Text(label) },
-    modifier = Modifier.fillMaxWidth().testTag("fin_search_input"),
-  )
-}
-
-@Composable
-private fun FinancialReportCards(state: FinancialUiState) {
+private fun FinancialReportCards(
+  state: FinancialUiState,
+  onOpenHierarchical: (() -> Unit)? = null,
+) {
   val r = state.report
-  Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.testTag("fin_report_summary")) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+  val showTuition = state.capabilities.tuitionReportsEnabled
+  Column(
+    verticalArrangement = Arrangement.spacedBy(AppSpacing.itemGap),
+    modifier = Modifier.testTag("fin_report_summary"),
+  ) {
+    Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.itemGap), modifier = Modifier.fillMaxWidth()) {
       MetricCard("إجمالي الإيرادات", IqdMoneyUtils.formatIqd(r.totalRevenueIqd), Modifier.weight(1f))
       MetricCard("إجمالي المصروفات", IqdMoneyUtils.formatIqd(r.totalExpensesIqd), Modifier.weight(1f))
     }
     MetricCard("صافي الرصيد التشغيلي", IqdMoneyUtils.formatIqd(r.netBalanceIqd), Modifier.fillMaxWidth(), emphasize = true)
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-      MetricCard("المستحق (صافي الفواتير)", IqdMoneyUtils.formatIqd(r.totalInvoicedNetIqd), Modifier.weight(1f))
-      MetricCard("المتبقي غير المحصّل", IqdMoneyUtils.formatIqd(r.totalOutstandingIqd), Modifier.weight(1f))
+    if (showTuition) {
+      Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.itemGap), modifier = Modifier.fillMaxWidth()) {
+        MetricCard("المستحق (صافي الفواتير)", IqdMoneyUtils.formatIqd(r.totalInvoicedNetIqd), Modifier.weight(1f))
+        MetricCard("المتبقي غير المحصّل", IqdMoneyUtils.formatIqd(r.totalOutstandingIqd), Modifier.weight(1f))
+      }
+      Text(
+        "السندات المعتمدة النشطة: ${r.activeVouchersCount} • المعكوسة محاسبياً: ${r.reversedVouchersCount} • المحصّل من الفواتير: ${IqdMoneyUtils.formatIqd(r.totalCollectedOnInvoicesIqd)}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      if (onOpenHierarchical != null) {
+        OutlinedButton(
+          onClick = onOpenHierarchical,
+          shape = RoundedCornerShape(AppRadii.button),
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = AppComponentSizes.buttonMinHeight)
+            .testTag("fin_open_hierarchical_button"),
+        ) {
+          Text(
+            text = "استعراض التحصيل الهرمي (صف ← شعبة ← طالب)",
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    } else {
+      Text(
+        "السندات المعتمدة النشطة: ${r.activeVouchersCount} • المعكوسة محاسبياً: ${r.reversedVouchersCount}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
-    Text(
-      "السندات المعتمدة النشطة: ${r.activeVouchersCount} • المعكوسة محاسبياً: ${r.reversedVouchersCount} • المحصّل من الفواتير: ${IqdMoneyUtils.formatIqd(r.totalCollectedOnInvoicesIqd)}",
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
   }
 }
 
@@ -609,104 +802,32 @@ private fun FinancialReportCards(state: FinancialUiState) {
 private fun MetricCard(title: String, value: String, modifier: Modifier = Modifier, emphasize: Boolean = false) {
   Surface(
     color = if (emphasize) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
-    shape = MaterialTheme.shapes.large,
-    border = BorderStroke(1.dp, if (emphasize) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant),
+    shape = RoundedCornerShape(AppRadii.card),
+    border = BorderStroke(
+      AppBorderWidth.hairline,
+      if (emphasize) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant,
+    ),
     modifier = modifier,
   ) {
-    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Text(title, style = MaterialTheme.typography.labelMedium, color = if (emphasize) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
-      Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = if (emphasize) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
-    }
-  }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun InvoiceCard(
-  invoice: StudentInvoiceModel,
-  canCreate: Boolean,
-  canUpdate: Boolean,
-  canArchive: Boolean,
-  onPay: () -> Unit,
-  onCancel: () -> Unit,
-  onToggleArchive: () -> Unit,
-) {
-  Surface(
-    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-    shape = MaterialTheme.shapes.large,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier.fillMaxWidth().testTag("fin_invoice_card_${invoice.id}"),
-  ) {
-    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(invoice.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        RoleBadgePill(invoice.status.labelAr)
-      }
-      Text("${invoice.invoiceNumber} • ${invoice.studentName} • الاستحقاق: ${invoice.dueDateIso}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(
+      modifier = Modifier.padding(AppSpacing.cardPaddingCompact),
+      verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+    ) {
       Text(
-        "الصافي: ${IqdMoneyUtils.formatIqd(invoice.netAmountIqd)} • المدفوع: ${IqdMoneyUtils.formatIqd(invoice.paidIqd)} • المتبقي: ${IqdMoneyUtils.formatIqd(invoice.remainingIqd)}",
-        style = MaterialTheme.typography.bodySmall,
-        fontWeight = FontWeight.Medium,
+        text = title,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (emphasize) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
-      invoice.cancelReasonAr?.let {
-        Text("سبب الإلغاء: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-      }
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
-        if (canCreate && invoice.remainingIqd > 0L && invoice.status != InvoiceStatus.CANCELLED) {
-          Button(onClick = onPay, modifier = Modifier.height(48.dp)) { Text("تسجيل دفعة") }
-        }
-        if (canUpdate && invoice.paidIqd == 0L && invoice.status != InvoiceStatus.CANCELLED) {
-          TextButton(onClick = onCancel, modifier = Modifier.height(48.dp)) { Text("إلغاء الفاتورة") }
-        }
-        if (canArchive && (invoice.isArchived || invoice.status in setOf(InvoiceStatus.PAID, InvoiceStatus.CANCELLED))) {
-          IconButton(onClick = onToggleArchive) {
-            Icon(Icons.Outlined.Archive, contentDescription = if (invoice.isArchived) "استعادة" else "أرشفة", modifier = Modifier.size(20.dp))
-          }
-        }
-      }
-    }
-  }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun VoucherCard(
-  voucher: FinancialVoucherModel,
-  canUpdate: Boolean,
-  canArchive: Boolean,
-  onReverse: () -> Unit,
-  onToggleArchive: () -> Unit,
-) {
-  Surface(
-    color = if (voucher.status == VoucherStatus.REVERSED) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerLowest,
-    shape = MaterialTheme.shapes.large,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier.fillMaxWidth().testTag("fin_voucher_card_${voucher.id}"),
-  ) {
-    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("${voucher.voucherType.labelAr} • ${voucher.voucherNumber}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        RoleBadgePill(voucher.status.labelAr)
-      }
-      Text(IqdMoneyUtils.formatIqd(voucher.amountIqd), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-      Text("${voucher.categoryNameAr} • ${voucher.partyName} • ${voucher.paymentMethod.labelAr} • ${voucher.transactionDateIso}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      if (voucher.referenceNote.isNotBlank()) Text(voucher.referenceNote, style = MaterialTheme.typography.bodySmall)
-      voucher.reversalReasonAr?.let {
-        Text("سبب القيد العكسي: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-      }
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
-        if (canUpdate && voucher.voucherType != VoucherType.REVERSAL && voucher.status == VoucherStatus.POSTED) {
-          OutlinedButton(onClick = onReverse, modifier = Modifier.height(48.dp)) {
-            Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(" عكس موثق")
-          }
-        }
-        if (canArchive) {
-          IconButton(onClick = onToggleArchive) {
-            Icon(Icons.Outlined.Archive, contentDescription = if (voucher.isArchived) "استعادة" else "أرشفة", modifier = Modifier.size(20.dp))
-          }
-        }
-      }
+      Text(
+        text = value,
+        style = AppNumericTypography.kpiMedium,
+        fontWeight = FontWeight.Bold,
+        color = if (emphasize) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
     }
   }
 }
@@ -715,15 +836,27 @@ private fun VoucherCard(
 private fun CategoryCard(category: FinanceCategoryModel) {
   Surface(
     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-    shape = MaterialTheme.shapes.medium,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    shape = RoundedCornerShape(AppRadii.medium),
+    border = BorderStroke(AppBorderWidth.hairline, MaterialTheme.colorScheme.outlineVariant),
     modifier = Modifier.fillMaxWidth().testTag("fin_category_card_${category.code}"),
   ) {
-    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-      Column(modifier = Modifier.weight(1f)) {
-        Text("${category.nameAr} (${category.code})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Row(
+      modifier = Modifier.padding(AppSpacing.cardPaddingCompact),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+    ) {
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs)) {
+        Text(
+          text = "${category.nameAr} (${category.code})",
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+        )
         if (category.description.isNotBlank()) {
-          Text(category.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Text(
+            text = category.description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         }
       }
       RoleBadgePill(category.categoryType.labelAr)

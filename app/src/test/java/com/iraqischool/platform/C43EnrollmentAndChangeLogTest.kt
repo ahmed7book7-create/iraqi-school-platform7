@@ -477,7 +477,7 @@ class C43EnrollmentAndChangeLogTest {
   fun `change log failure rolls back create, transfer, grade write, approve, and reopen atomically`() = runBlocking {
     val s = createSeededStack()
     val baselineEnrollments = s.db.studentEnrollmentDao().countEnrollments(s.schoolId)
-    assertEquals(8, baselineEnrollments)
+    assertEquals(17, baselineEnrollments)
 
     // 1. Failing change log rolls back createStudent completely
     s.failChangeLog.set(true)
@@ -795,11 +795,14 @@ class C43EnrollmentAndChangeLogTest {
     val enrollmentDao = s.db.studentEnrollmentDao()
     val studentDao = s.db.studentDao()
 
-    assertEquals(8, studentDao.countStudents(s.schoolId))
-    assertEquals(8, enrollmentDao.countEnrollments(s.schoolId))
+    assertEquals(17, studentDao.countStudents(s.schoolId))
+    assertEquals(17, enrollmentDao.countEnrollments(s.schoolId))
 
-    for (index in 1..8) {
-      val studentId = "std_demo_0$index"
+    val expectedYearStart = s.db.localSchoolDao().observeAcademicYears(s.schoolId).first()
+      .first { it.id == s.yearId }.startDateIso
+
+    for (index in 1..17) {
+      val studentId = "std_demo_%02d".format(index)
       val student = studentDao.getStudentById(s.schoolId, studentId)!!
       val rows = enrollmentDao.getEnrollmentsForStudent(s.schoolId, studentId)
       assertEquals("Exactly one enrollment expected for $studentId", 1, rows.size)
@@ -807,7 +810,7 @@ class C43EnrollmentAndChangeLogTest {
       assertEquals(student.academicYearId, enr.academicYearId)
       assertEquals(student.gradeLevelId, enr.gradeLevelId)
       assertEquals(student.sectionId, enr.sectionId)
-      assertEquals("2025-09-21", enr.startDateIso)
+      assertEquals(expectedYearStart, enr.startDateIso)
       assertNull("Seeder must never fabricate endDateIso for $studentId", enr.endDateIso)
       if (studentId == "std_demo_07") {
         assertEquals(StudentEnrollmentStatus.TRANSFERRED.name, student.enrollmentStatus)
@@ -823,20 +826,20 @@ class C43EnrollmentAndChangeLogTest {
     // Re-running seeder MUST be idempotent (0 duplicates, returns false)
     val rerunSeeder = P22AcademicDemoSeeder(s.db.p22SeedDao(), { 1_766_307_600_000L })
     assertFalse(rerunSeeder.ensureSeeded(s.schoolId))
-    assertEquals(8, enrollmentDao.countEnrollments(s.schoolId))
+    assertEquals(17, enrollmentDao.countEnrollments(s.schoolId))
 
     // Simulate legacy v1-seeded DB (seed metadata present, 0 enrollment rows) -> backfill repairs once
     val sqlite = s.db.openHelper.writableDatabase
     sqlite.execSQL("DELETE FROM local_student_enrollments WHERE schoolId = ?", arrayOf(s.schoolId))
     assertEquals(0, enrollmentDao.countEnrollments(s.schoolId))
     assertTrue(rerunSeeder.ensureSeeded(s.schoolId))
-    assertEquals(8, enrollmentDao.countEnrollments(s.schoolId))
+    assertEquals(17, enrollmentDao.countEnrollments(s.schoolId))
     val backfilled07 = enrollmentDao.getEnrollmentsForStudent(s.schoolId, "std_demo_07").single()
     assertEquals(EnrollmentRecordStatus.TRANSFERRED_OUT.name, backfilled07.enrollmentStatus)
     assertFalse(backfilled07.isCurrent)
     assertNull(backfilled07.endDateIso)
     assertFalse(rerunSeeder.ensureSeeded(s.schoolId))
-    assertEquals(8, enrollmentDao.countEnrollments(s.schoolId))
+    assertEquals(17, enrollmentDao.countEnrollments(s.schoolId))
 
     // Transferring seeded ACTIVE student std_demo_01 preserves historical enrollment
     assertTrue(

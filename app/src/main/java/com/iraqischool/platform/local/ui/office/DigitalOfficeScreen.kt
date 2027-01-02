@@ -41,7 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -64,12 +64,10 @@ import com.iraqischool.platform.local.model.OfficeDocumentStatus
 import com.iraqischool.platform.local.model.OfficeDocumentType
 import com.iraqischool.platform.local.model.OfficeWorkflowLogModel
 import com.iraqischool.platform.local.model.OfficeWorkflowRules
-import com.iraqischool.platform.local.session.LocalSessionManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.iraqischool.platform.local.ui.ConfirmDeleteDialog
 import com.iraqischool.platform.local.ui.DeleteWarningTone
-import com.iraqischool.platform.local.ui.screens.PersistentDemoDisclaimerBanner
 import com.iraqischool.platform.ui.arabicLabel
 import com.iraqischool.platform.ui.components.DomainSectionHeader
 import com.iraqischool.platform.ui.components.FeedbackBannerCard
@@ -237,7 +235,7 @@ fun DigitalOfficeScreen(
       title = "تأكيد حذف مسودة المعاملة",
       recordTypeLabel = "مسودة معاملة (${doc.documentType.labelAr})",
       recordName = "${doc.referenceNumber} — ${doc.subject}",
-      warningMessage = "حذف هذه المسودة سيزيل نهائياً الوثيقة وجميع سجلات مسار العمل (Workflow Logs) المرتبطة بها ($logsCount سجل). هذا الإجراء غير قابل للتراجع ولا يتوفر تراجع عنه.",
+      warningMessage = "حذف هذه المسودة سيزيل نهائياً الوثيقة وسجلات متابعتها المرتبطة بها ($logsCount سجل). هذا الإجراء نهائي ولا يتوفر تراجع عنه.",
       isDeleting = state.isSaving,
       errorMessage = deleteErrorAr,
       warningTone = DeleteWarningTone.HIGH_IMPACT,
@@ -272,6 +270,8 @@ fun DigitalOfficeScreen(
       if (state.deniedMessageAr == null && state.canCreate && state.activeTab != DigitalOfficeTab.ATTACHMENTS_ARCHIVE) {
         FloatingActionButton(
           onClick = { dialogErrorAr = null; showCreateDialog = true },
+          containerColor = domain.text,
+          contentColor = domain.onFilled,
           modifier = Modifier.testTag("office_fab_add"),
         ) {
           Icon(Icons.Outlined.Add, contentDescription = "إنشاء معاملة جديدة")
@@ -293,7 +293,6 @@ fun DigitalOfficeScreen(
             modifier = Modifier.fillMaxSize().widthIn(max = 640.dp).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR)
             SecurityNoticeCard(
               icon = Icons.Outlined.Lock,
               text = state.deniedMessageAr,
@@ -306,7 +305,10 @@ fun DigitalOfficeScreen(
         }
         else -> {
           Column(modifier = Modifier.fillMaxSize().widthIn(max = 680.dp)) {
-            PrimaryTabRow(selectedTabIndex = state.activeTab.ordinal) {
+            PrimaryScrollableTabRow(
+              selectedTabIndex = state.activeTab.ordinal,
+              edgePadding = 16.dp,
+            ) {
               DigitalOfficeTab.entries.forEach { tab ->
                 Tab(
                   selected = state.activeTab == tab,
@@ -322,7 +324,6 @@ fun DigitalOfficeScreen(
               contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              item { PersistentDemoDisclaimerBanner(LocalSessionManager.LOCAL_MODE_DISCLOSURE_AR) }
               item { FeedbackBannerCard(banner = state.banner, onDismiss = viewModel::dismissBanner) }
               item {
                 OutlinedTextField(

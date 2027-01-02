@@ -234,20 +234,21 @@ class Phase2PrivacyAndDiagnosticsTest {
             onDismissBanner = {},
             selectedSection = SystemWorkspaceSection.DIAGNOSTICS,
             onSelectSection = {},
+            showDeveloperTools = true,
           )
         }
       }
     }
 
-    // PRINCIPAL sees quick actions AND updated Schema v8 / MIGRATION_7_8 diagnostics text
+    // PRINCIPAL sees quick actions AND updated Schema v9 / MIGRATION_8_9 diagnostics text
     composeRule.onNodeWithTag("action_edit_school_profile").assertIsDisplayed()
     composeRule.onNodeWithTag("action_add_academic_year").assertIsDisplayed()
     composeRule.onNodeWithTag("local_system_list").performScrollToNode(hasTestTag("system_diagnostics_toggle"))
     composeRule.onNodeWithTag("system_diagnostics_toggle").performClick()
     composeRule.mainClock.advanceTimeBy(500L)
     composeRule.waitForIdle()
-    composeRule.onNode(hasText("الإصدار 8", substring = true)).assertIsDisplayed()
-    composeRule.onNode(hasText("MIGRATION_7_8", substring = true)).assertIsDisplayed()
+    composeRule.onNode(hasText("الإصدار 9", substring = true)).assertIsDisplayed()
+    composeRule.onNode(hasText("MIGRATION_8_9", substring = true)).assertIsDisplayed()
     composeRule.onNode(hasText("MIGRATION_1_2", substring = true)).assertIsDisplayed()
 
     // Every non-PRINCIPAL role MUST NOT see quick principal actions

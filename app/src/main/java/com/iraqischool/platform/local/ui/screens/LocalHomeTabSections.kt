@@ -1,11 +1,12 @@
 package com.iraqischool.platform.local.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -16,12 +17,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.automirrored.outlined.NavigateNext
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.AssignmentTurnedIn
 import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.ViewModule
@@ -31,10 +36,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,7 +70,7 @@ import com.iraqischool.platform.ui.components.StandardStatusBadge
 import com.iraqischool.platform.ui.components.StatusTone
 import com.iraqischool.platform.ui.components.TactileActionButton
 import com.iraqischool.platform.ui.components.TactileCard
-import com.iraqischool.platform.ui.theme.AppBorderWidth
+import com.iraqischool.platform.local.security.LocalPermissionPolicy
 import com.iraqischool.platform.ui.theme.AppComponentSizes
 import com.iraqischool.platform.ui.theme.AppRadii
 import com.iraqischool.platform.ui.theme.AppSpacing
@@ -115,7 +122,7 @@ internal fun computeProvableSeals(snapshot: LocalDashboardSnapshot): List<Provab
       seals += ProvableSealSpec(
         testTag = "dashboard_seal_full_assignment",
         title = "تغطية إسناد كاملة",
-        evidenceSummary = "جميع المعلمين النشطين ($active) لديهم إسناد • قد يشمل معلمين إداريين.",
+        evidenceSummary = "جميع المعلمين النشطين ($active) لديهم إسناد تدريسي مسجّل.",
         tone = InstitutionalSealTone.INFO,
       )
     }
@@ -126,7 +133,7 @@ internal fun computeProvableSeals(snapshot: LocalDashboardSnapshot): List<Provab
   // (allows all active invoices PAID with 0 unpaid/partial).
   if (snapshot.role == SchoolRole.PRINCIPAL || snapshot.role == SchoolRole.ACCOUNTANT) {
     snapshot.finance?.let { fin ->
-      if (fin.activeInvoicesCount >= 1 && fin.activeInvoicesOverdueCount == 0) {
+      if (fin.tuitionEnabled && fin.activeInvoicesCount >= 1 && fin.activeInvoicesOverdueCount == 0) {
         val evidence = if (fin.activeInvoicesUnpaidOrPartialCount == 0) {
           "جميع الفواتير المؤهلة للعام الحالي (${fin.activeInvoicesCount}) مسددة دون أي تأخير."
         } else {
@@ -164,7 +171,7 @@ internal fun ProvableSealsSection(seals: List<ProvableSealSpec>) {
   ) {
     SectionHeader(
       title = "أختام الانضباط المثبتة",
-      subtitle = "تظهر الأختام فقط عند تحقق شرطها الرقمي الكامل من قاعدة البيانات.",
+      subtitle = "تُعرض الأختام المعتمدة تلقائياً عند استيفاء معاييرها الكاملة.",
     )
     seals.forEach { seal ->
       val icon = when (seal.tone) {
@@ -195,9 +202,8 @@ internal fun ExamsLifecycleProgressCard(
 
   TactileCard(
     onClick = onClick,
-    enableTactileDepth = true,
-    borderColor = dailyPalette.accent.copy(alpha = 0.28f),
-    lipColor = dailyPalette.softContainer,
+    enableTactileDepth = false,
+    borderColor = Color.Transparent,
     contentPadding = AppSpacing.cardPaddingCompact,
     modifier = Modifier.testTag("dashboard_exams_progress_card"),
   ) {
@@ -231,7 +237,7 @@ internal fun ExamsLifecycleProgressCard(
         }
         Text(
           text = if (grades.activeExams > 0) {
-            "معتمد ومقفل: ${grades.approvedLockedExams} من أصل ${grades.activeExams} امتحان نشط • دون تصنيف فصلي"
+            "معتمد ومقفل: ${grades.approvedLockedExams} من أصل ${grades.activeExams} امتحان نشط"
           } else {
             "لا توجد امتحانات نشطة حالياً"
           },
@@ -303,9 +309,8 @@ internal fun TeacherCoverageProgressCard(
 
   TactileCard(
     onClick = onClick,
-    enableTactileDepth = true,
-    borderColor = academicPalette.accent.copy(alpha = 0.28f),
-    lipColor = academicPalette.softContainer,
+    enableTactileDepth = false,
+    borderColor = Color.Transparent,
     contentPadding = AppSpacing.cardPaddingCompact,
     modifier = Modifier.testTag("dashboard_teacher_coverage_card"),
   ) {
@@ -331,7 +336,7 @@ internal fun TeacherCoverageProgressCard(
         )
         Text(
           text = if (total > 0) {
-            "مسنَد: $assigned من أصل $total معلم نشط • قد يشمل معلمين إداريين"
+            "مسنَد: $assigned من أصل $total معلم نشط"
           } else {
             "لا يوجد معلمون نشطون مسجلون حالياً"
           },
@@ -369,7 +374,7 @@ internal fun PrincipalFinanceSummaryCard(
   TactileCard(
     onClick = onClick,
     enableTactileDepth = false,
-    borderColor = finPalette.accent.copy(alpha = 0.25f),
+    borderColor = Color.Transparent,
     contentPadding = AppSpacing.cardPaddingCompact,
     modifier = Modifier.testTag("dashboard_finance_summary_card"),
   ) {
@@ -385,7 +390,7 @@ internal fun PrincipalFinanceSummaryCard(
         iconSize = AppComponentSizes.iconMd,
       )
       Text(
-        text = "الملخص المالي (مقتصر على المدير والمحاسب)",
+        text = if (summary.tuitionEnabled) "النبض المالي للمدرسة" else "المالية العامة للمدرسة",
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.weight(1f),
@@ -393,44 +398,92 @@ internal fun PrincipalFinanceSummaryCard(
         overflow = TextOverflow.Ellipsis,
       )
       StandardStatusBadge(
-        label = if (summary.overdueInvoicesCount > 0) "${summary.overdueInvoicesCount} متأخرة" else "منضبط",
-        tone = if (summary.overdueInvoicesCount > 0) StatusTone.ERROR else StatusTone.SUCCESS,
+        label = when {
+          !summary.tuitionEnabled -> "مالية عامة"
+          summary.overdueInvoicesCount > 0 -> "${summary.overdueInvoicesCount} متأخرة"
+          else -> "منضبط"
+        },
+        tone = if (summary.tuitionEnabled && summary.overdueInvoicesCount > 0) StatusTone.ERROR else StatusTone.SUCCESS,
       )
     }
-    Row(
+
+    // Sub-block 1: General school ledger (always strictly separated from tuition/invoices).
+    Text(
+      text = "المالية العامة (إيرادات ومصروفات)",
+      style = MaterialTheme.typography.labelSmall,
+      fontWeight = FontWeight.SemiBold,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Surface(
+      color = MaterialTheme.colorScheme.surfaceContainerLow,
+      shape = RoundedCornerShape(AppRadii.medium),
       modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
     ) {
-      FlatFinanceCell(
-        label = "صافي الرصيد",
-        value = IqdMoneyUtils.formatIqd(summary.netBalanceIqd),
-        valueColor = if (summary.netBalanceIqd >= 0L) statusColors.success else statusColors.error,
-        modifier = Modifier.weight(1f),
-      )
-      FlatFinanceCell(
-        label = "أقساط مستحقة",
-        value = IqdMoneyUtils.formatIqd(summary.totalOutstandingIqd),
-        valueColor = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.weight(1f),
-      )
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = AppSpacing.sm + AppSpacing.xs, vertical = AppSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        FlatFinanceCell(
+          label = "صافي الرصيد",
+          value = IqdMoneyUtils.formatIqd(summary.netBalanceIqd),
+          valueColor = if (summary.netBalanceIqd >= 0L) statusColors.success else statusColors.error,
+          modifier = Modifier.weight(1f),
+        )
+        VerticalDivider(
+          color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+          modifier = Modifier
+            .padding(horizontal = AppSpacing.xs)
+            .heightIn(min = 32.dp),
+        )
+        FlatFinanceCell(
+          label = "الإيرادات",
+          value = IqdMoneyUtils.formatIqd(summary.totalRevenueIqd),
+          valueColor = MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.weight(1f),
+        )
+        VerticalDivider(
+          color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+          modifier = Modifier
+            .padding(horizontal = AppSpacing.xs)
+            .heightIn(min = 32.dp),
+        )
+        FlatFinanceCell(
+          label = "المصروفات",
+          value = IqdMoneyUtils.formatIqd(summary.totalExpensesIqd),
+          valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.weight(1f),
+        )
+      }
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
-    ) {
-      FlatFinanceCell(
-        label = "الإيرادات",
-        value = IqdMoneyUtils.formatIqd(summary.totalRevenueIqd),
-        valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.weight(1f),
+
+    // Sub-block 2: Private-school tuition & invoices ONLY (strictly hidden for GOVERNMENT).
+    if (summary.tuitionEnabled) {
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+      Text(
+        text = "الأقساط والفواتير الدراسية",
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
-      FlatFinanceCell(
-        label = "المصروفات",
-        value = IqdMoneyUtils.formatIqd(summary.totalExpensesIqd),
-        valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.weight(1f),
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
+      ) {
+        FlatFinanceCell(
+          label = "أقساط مستحقة",
+          value = IqdMoneyUtils.formatIqd(summary.totalOutstandingIqd),
+          valueColor = if (summary.totalOutstandingIqd > 0L) statusColors.warning else MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.weight(1f),
+        )
+        FlatFinanceCell(
+          label = "غير مسددة / جزئية",
+          value = "${summary.unpaidOrPartialInvoicesCount} فاتورة",
+          valueColor = if (summary.overdueInvoicesCount > 0) statusColors.error else MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.weight(1f),
+        )
+      }
     }
   }
 }
@@ -449,7 +502,7 @@ internal fun AccountantFinanceBreakdownCard(
   TactileCard(
     onClick = onClick,
     enableTactileDepth = false,
-    borderColor = finPalette.accent.copy(alpha = 0.28f),
+    borderColor = Color.Transparent,
     contentPadding = AppSpacing.cardPaddingCompact,
     modifier = Modifier.testTag("dashboard_accountant_breakdown_card"),
   ) {
@@ -471,19 +524,37 @@ internal fun AccountantFinanceBreakdownCard(
         modifier = Modifier.weight(1f),
       )
       StandardStatusBadge(
-        label = if (summary.overdueInvoicesCount > 0) "${summary.overdueInvoicesCount} متأخرة" else "بدون تأخير",
-        tone = if (summary.overdueInvoicesCount > 0) StatusTone.ERROR else StatusTone.SUCCESS,
+        label = when {
+          !summary.tuitionEnabled -> "مالية عامة"
+          summary.overdueInvoicesCount > 0 -> "${summary.overdueInvoicesCount} متأخرة"
+          else -> "بدون تأخير"
+        },
+        tone = if (summary.tuitionEnabled && summary.overdueInvoicesCount > 0) StatusTone.ERROR else StatusTone.SUCCESS,
       )
     }
     FlatLedgerRow("الإيرادات المرحّلة", IqdMoneyUtils.formatIqd(summary.totalRevenueIqd), statusColors.success)
     FlatLedgerRow("المصروفات المرحّلة", IqdMoneyUtils.formatIqd(summary.totalExpensesIqd), MaterialTheme.colorScheme.onSurface)
-    FlatLedgerRow("الأقساط المستحقة", IqdMoneyUtils.formatIqd(summary.totalOutstandingIqd), statusColors.warning)
     FlatLedgerRow(
-      "فواتير غير مسددة أو جزئية",
-      "${summary.unpaidOrPartialInvoicesCount} فاتورة",
-      MaterialTheme.colorScheme.onSurface,
+      "صافي الرصيد التشغيلي",
+      IqdMoneyUtils.formatIqd(summary.netBalanceIqd),
+      if (summary.netBalanceIqd >= 0L) statusColors.success else statusColors.error,
     )
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    if (summary.tuitionEnabled) {
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+      Text(
+        text = "الأقساط والفواتير الدراسية",
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      FlatLedgerRow("الأقساط المستحقة", IqdMoneyUtils.formatIqd(summary.totalOutstandingIqd), statusColors.warning)
+      FlatLedgerRow(
+        "فواتير غير مسددة أو جزئية",
+        "${summary.unpaidOrPartialInvoicesCount} فاتورة",
+        MaterialTheme.colorScheme.onSurface,
+      )
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
@@ -495,7 +566,11 @@ internal fun AccountantFinanceBreakdownCard(
         modifier = Modifier.size(AppComponentSizes.iconSm),
       )
       Text(
-        text = "تُعرض المبالغ الصافية دون نسبة تحصيل كلية لعدم توفر إجمالي الفواتير الصافية الصادرة في هذا الملخص.",
+        text = if (summary.tuitionEnabled) {
+          "تُعرض المبالغ الصافية للعام الحالي؛ لمتابعة تفاصيل الفواتير والمبالغ المحصّلة والمتبقية افتح الإدارة المالية."
+        } else {
+          "تُعرض مبالغ الإيرادات والمصروفات العامة فقط لأن المدرسة مهيأة كمدرسة حكومية."
+        },
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -644,8 +719,8 @@ internal fun DashboardAlertsSection(
         // Keep dense operational alerts flat per Rev.2.
         Surface(
           color = MaterialTheme.colorScheme.surfaceContainerLowest,
+          tonalElevation = 1.dp,
           shape = RoundedCornerShape(AppRadii.card),
-          border = BorderStroke(AppBorderWidth.hairline, tint.copy(alpha = 0.35f)),
           modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = AppComponentSizes.cardMinHeight)
@@ -757,40 +832,100 @@ internal fun DashboardShortcutCard(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BrowseAllModulesCard(
+  activeRole: SchoolRole,
   onBrowseAllModules: () -> Unit,
 ) {
-  Surface(
-    color = MaterialTheme.colorScheme.surfaceContainerLow,
-    shape = RoundedCornerShape(AppRadii.domainCard),
-    border = BorderStroke(AppBorderWidth.hairline, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier.fillMaxWidth(),
+  val domains = IraqiThemeTokens.domainColors
+  val accessibleDomains = LocalModuleRegistry.MODULES_BY_CATEGORY.mapNotNull { (category, modules) ->
+    val allowedCount = modules.count { LocalPermissionPolicy.canViewModule(activeRole, it.module) }
+    if (allowedCount > 0) category to allowedCount else null
+  }
+
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("dashboard_domains_gateway"),
+    verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
   ) {
-    Column(
-      modifier = Modifier.padding(AppSpacing.lg),
-      verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
-    ) {
-      Text(
-        text = "جميع أقسام المدرسة",
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-      )
-      Text(
-        text = "تم تنظيم الأقسام العشرة ضمن أربعة مجالات واضحة داخل تبويب «الأقسام». لتعديل بيانات المدرسة أو الأعوام الدراسية افتح قسم «إدارة المدرسة».",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      TactileActionButton(
-        label = "استعراض الأقسام المصنّفة",
-        leadingIcon = Icons.Outlined.ViewModule,
-        onClick = onBrowseAllModules,
-        containerColor = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
-        modifier = Modifier
-          .fillMaxWidth()
-          .testTag("home_browse_modules_button"),
-      )
+    if (accessibleDomains.isNotEmpty()) {
+      FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+        maxItemsInEachRow = 2,
+      ) {
+        accessibleDomains.forEach { (category, allowedCount) ->
+          val palette = domainPaletteForCategory(category, domains)
+          val icon = when (category) {
+            ModuleCategory.ACADEMIC_SCHOOL -> Icons.Outlined.School
+            ModuleCategory.DAILY_FOLLOWUP_CALENDAR -> Icons.Outlined.CalendarMonth
+            ModuleCategory.ADMIN_FINANCE -> Icons.Outlined.FolderOpen
+            ModuleCategory.OVERSIGHT_ANALYTICS -> Icons.Outlined.Analytics
+          }
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(AppRadii.card),
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 68.dp)
+              .clip(RoundedCornerShape(AppRadii.card))
+              .clickable(onClick = onBrowseAllModules)
+              .testTag("dashboard_domain_${category.name.lowercase(Locale.ROOT)}"),
+          ) {
+            Column(
+              modifier = Modifier.padding(AppSpacing.cardPaddingCompact),
+              verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+              ) {
+                DomainIconBadge(
+                  icon = icon,
+                  domainPalette = palette,
+                  badgeSize = AppComponentSizes.iconBadgeSm,
+                  iconSize = AppComponentSizes.iconMd,
+                )
+                val countLabel = when (allowedCount) {
+                  1 -> "قسم واحد"
+                  2 -> "قسمان"
+                  else -> "$allowedCount أقسام"
+                }
+                Text(
+                  text = countLabel,
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = palette.text,
+                  maxLines = 1,
+                )
+              }
+              Text(
+                text = category.titleAr,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+      }
     }
+
+    TactileActionButton(
+      label = "استعراض جميع الأقسام",
+      leadingIcon = Icons.Outlined.ViewModule,
+      onClick = onBrowseAllModules,
+      containerColor = MaterialTheme.colorScheme.primary,
+      contentColor = MaterialTheme.colorScheme.onPrimary,
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = AppComponentSizes.minTouchTarget)
+        .testTag("home_browse_modules_button"),
+    )
   }
 }

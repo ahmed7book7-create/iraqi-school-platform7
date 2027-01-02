@@ -1031,6 +1031,22 @@ object LocalSchoolMigrations {
     )
   }
 
+  /**
+   * School Type Configuration migration (v8 -> v9):
+   * Adds `schoolType`, `schoolTypeLocked`, and `schoolTypeConfiguredAtEpochMs` to `local_schools`.
+   * - Non-destructive ALTER TABLE only; zero data loss.
+   * - Legacy v8 rows default to `PRIVATE` and locked (`1`) because existing v8 demo databases
+   *   already contain student tuition invoices and TUITION_FEE categories.
+   * - No SQLite trigger added in this phase (deferred per owner decision).
+   */
+  val MIGRATION_8_9: Migration = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL("ALTER TABLE `local_schools` ADD COLUMN `schoolType` TEXT NOT NULL DEFAULT 'PRIVATE'")
+      db.execSQL("ALTER TABLE `local_schools` ADD COLUMN `schoolTypeLocked` INTEGER NOT NULL DEFAULT 1")
+      db.execSQL("ALTER TABLE `local_schools` ADD COLUMN `schoolTypeConfiguredAtEpochMs` INTEGER")
+    }
+  }
+
   val ALL_MIGRATIONS: Array<Migration> = arrayOf(
     MIGRATION_1_2,
     MIGRATION_2_3,
@@ -1039,5 +1055,6 @@ object LocalSchoolMigrations {
     MIGRATION_5_6,
     MIGRATION_6_7,
     MIGRATION_7_8,
+    MIGRATION_8_9,
   )
 }

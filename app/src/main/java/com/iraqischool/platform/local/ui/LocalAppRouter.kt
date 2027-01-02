@@ -19,6 +19,7 @@ data class LocalModuleRequest(
   val initialTabIndex: Int? = null,
   val filterEntityId: String? = null,
   val highlightEntityId: String? = null,
+  val initialTabId: String? = null,
 ) {
   fun encode(): String = buildString {
     append(module.name)
@@ -28,6 +29,8 @@ data class LocalModuleRequest(
     append(escape(filterEntityId))
     append(DELIMITER)
     append(escape(highlightEntityId))
+    append(DELIMITER)
+    append(escape(initialTabId))
   }
 
   companion object {
@@ -35,16 +38,18 @@ data class LocalModuleRequest(
 
     fun decodeOrNull(raw: String?): LocalModuleRequest? {
       if (raw.isNullOrBlank()) return null
-      val parts = raw.split(DELIMITER, limit = 4)
+      val parts = raw.split(DELIMITER, limit = 5)
       val module = SchoolModule.entries.firstOrNull { it.name == parts.getOrNull(0) } ?: return null
       val tabIndex = parts.getOrNull(1)?.takeIf { it.isNotBlank() }?.toIntOrNull()
       val filterId = parts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let(::unescape)
       val highlightId = parts.getOrNull(3)?.takeIf { it.isNotBlank() }?.let(::unescape)
+      val tabId = parts.getOrNull(4)?.takeIf { it.isNotBlank() }?.let(::unescape)
       return LocalModuleRequest(
         module = module,
         initialTabIndex = tabIndex,
         filterEntityId = filterId,
         highlightEntityId = highlightId,
+        initialTabId = tabId,
       )
     }
 
@@ -93,6 +98,7 @@ class LocalAppRouterState(
     initialTabIndex: Int? = null,
     filterEntityId: String? = null,
     highlightEntityId: String? = null,
+    initialTabId: String? = null,
   ) {
     if (!module.isImplementedInP21) return
     val request = LocalModuleRequest(
@@ -100,6 +106,7 @@ class LocalAppRouterState(
       initialTabIndex = initialTabIndex,
       filterEntityId = filterEntityId,
       highlightEntityId = highlightEntityId,
+      initialTabId = initialTabId,
     )
     val current = moduleStack.lastOrNull()
     moduleStack = if (current?.module == module) {

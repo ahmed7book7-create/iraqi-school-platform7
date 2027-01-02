@@ -117,22 +117,22 @@ class P25FinanceAndEduToolsTest {
     val finRepo1 = FinancialRepository(db1.localSchoolDao(), db1.studentDao(), db1.financeDao())
     val res1 = finRepo1.observeFinancialSnapshot(schoolId, SchoolRole.ACCOUNTANT).first() as LocalRepositoryResult.Success
     assertEquals(5, res1.data.categories.size)
-    assertEquals(3, res1.data.invoices.size)
-    assertEquals(5, res1.data.vouchers.size)
-    assertEquals(1_350_000L, res1.data.report.totalRevenueIqd)
+    assertEquals(7, res1.data.invoices.size)
+    assertEquals(8, res1.data.vouchers.size)
+    assertEquals(2_350_000L, res1.data.report.totalRevenueIqd)
     assertEquals(450_000L, res1.data.report.totalExpensesIqd)
-    assertEquals(900_000L, res1.data.report.netBalanceIqd)
-    assertEquals(1_900_000L, res1.data.report.totalInvoicedNetIqd)
-    assertEquals(1_100_000L, res1.data.report.totalCollectedOnInvoicesIqd)
-    assertEquals(800_000L, res1.data.report.totalOutstandingIqd)
+    assertEquals(1_900_000L, res1.data.report.netBalanceIqd)
+    assertEquals(3_550_000L, res1.data.report.totalInvoicedNetIqd)
+    assertEquals(2_100_000L, res1.data.report.totalCollectedOnInvoicesIqd)
+    assertEquals(1_450_000L, res1.data.report.totalOutstandingIqd)
     assertTrue("ACCOUNTANT must receive minimal billingStudents list", res1.data.billingStudents.isNotEmpty())
     db1.close()
 
     val db2 = openDiskDb(dbName)
     val finRepo2 = FinancialRepository(db2.localSchoolDao(), db2.studentDao(), db2.financeDao())
     val res2 = finRepo2.observeFinancialSnapshot(schoolId, SchoolRole.PRINCIPAL).first() as LocalRepositoryResult.Success
-    assertEquals(900_000L, res2.data.report.netBalanceIqd)
-    assertEquals(800_000L, res2.data.report.totalOutstandingIqd)
+    assertEquals(1_900_000L, res2.data.report.netBalanceIqd)
+    assertEquals(1_450_000L, res2.data.report.totalOutstandingIqd)
   }
 
   @Test
@@ -253,10 +253,10 @@ class P25FinanceAndEduToolsTest {
       assertTrue(repo.observeToolsSnapshot(schoolId, role).first() is LocalRepositoryResult.Denied)
     }
 
-    // PRINCIPAL sees full seeded counts (2/3/2)
+    // PRINCIPAL sees full seeded counts (3/4/2)
     val principalSeeded = (repo.observeToolsSnapshot(schoolId, SchoolRole.PRINCIPAL).first() as LocalRepositoryResult.Success).data
-    assertEquals(2, principalSeeded.lessonPlans.size)
-    assertEquals(3, principalSeeded.questions.size)
+    assertEquals(3, principalSeeded.lessonPlans.size)
+    assertEquals(4, principalSeeded.questions.size)
     assertEquals(2, principalSeeded.classroomNotes.size)
 
     // Teacher 1 (tchr_demo_01, Math) sees strictly scoped records (1/1/1)
@@ -318,10 +318,10 @@ class P25FinanceAndEduToolsTest {
     draftRepo.createDraft("uid_1", schoolId, IraqiDemoSchoolSeeder.DEMO_YEAR_ID, DraftEntityType.TASK_DRAFT, "{}")
     draftRepo.purgeAllDrafts()
 
-    assertEquals(3, localDb.financeDao().countInvoices(schoolId))
-    assertEquals(5, localDb.financeDao().countVouchers(schoolId))
-    assertEquals(2, localDb.educationalToolsDao().observeLessonPlans(schoolId).first().size)
-    assertEquals(3, localDb.educationalToolsDao().observeQuestions(schoolId).first().size)
+    assertEquals(7, localDb.financeDao().countInvoices(schoolId))
+    assertEquals(8, localDb.financeDao().countVouchers(schoolId))
+    assertEquals(3, localDb.educationalToolsDao().observeLessonPlans(schoolId).first().size)
+    assertEquals(4, localDb.educationalToolsDao().observeQuestions(schoolId).first().size)
     assertEquals(2, localDb.educationalToolsDao().observeClassroomNotes(schoolId).first().size)
   }
 }

@@ -36,6 +36,7 @@ enum class InvoiceStatus(val labelAr: String) {
   UNPAID("غير مسددة"),
   PARTIALLY_PAID("مسددة جزئياً"),
   PAID("مسددة بالكامل"),
+  WAIVED("معفاة بخصم كامل"),
   CANCELLED("ملغاة"),
 }
 
@@ -109,6 +110,12 @@ data class CategoryFinancialTotal(
   val entriesCount: Int,
 )
 
+data class TuitionFinanceSummary(
+  val totalInvoicedNetIqd: Long = 0L,
+  val totalCollectedOnInvoicesIqd: Long = 0L,
+  val totalOutstandingIqd: Long = 0L,
+)
+
 data class FinancialReportSummary(
   val totalRevenueIqd: Long = 0L,
   val totalExpensesIqd: Long = 0L,
@@ -119,6 +126,7 @@ data class FinancialReportSummary(
   val activeVouchersCount: Int = 0,
   val reversedVouchersCount: Int = 0,
   val categoryTotals: List<CategoryFinancialTotal> = emptyList(),
+  val tuitionSummary: TuitionFinanceSummary? = null,
 )
 
 /**
@@ -160,6 +168,7 @@ object IqdMoneyUtils {
     isCancelled: Boolean,
   ): InvoiceStatus = when {
     isCancelled -> InvoiceStatus.CANCELLED
+    netAmountIqd <= 0L && paidIqd <= 0L -> InvoiceStatus.WAIVED
     paidIqd <= 0L -> InvoiceStatus.UNPAID
     paidIqd >= netAmountIqd -> InvoiceStatus.PAID
     else -> InvoiceStatus.PARTIALLY_PAID
@@ -169,19 +178,42 @@ object IqdMoneyUtils {
     categories: List<FinanceCategoryModel>,
     invoices: List<StudentInvoiceModel>,
     vouchers: List<FinancialVoucherModel>,
+    includeTuitionMetrics: Boolean = true,
   ): FinancialReportSummary {
-    val postedReceipts = vouchers.filter { it.voucherType == VoucherType.RECEIPT && it.status == VoucherStatus.POSTED }
-    val postedPayments = vouchers.filter { it.voucherType == VoucherType.PAYMENT && it.status == VoucherStatus.POSTED }
+    val tuitionCategoryIds = if (includeTuitionMetrics) {
+      emptySet()
+    } else {
+      categories.filter { it.categoryType == FinanceCategoryType.TUITION_FEE }.map { it.id }.toSet()
+    }
+    val scopedCategories = if (includeTuitionMetrics) {
+      categories
+    } else {
+      categories.filter { it.categoryType != FinanceCategoryType.TUITION_FEE }
+    }
+    val scopedVouchers = if (includeTuitionMetrics) {
+      vouchers
+    } else {
+      vouchers.filter { it.invoiceId == null && it.categoryId !in tuitionCategoryIds }
+    }
+
+    val postedReceipts = scopedVouchers.filter { it.voucherType == VoucherType.RECEIPT && it.status == VoucherStatus.POSTED }
+    val postedPayments = scopedVouchers.filter { it.voucherType == VoucherType.PAYMENT && it.status == VoucherStatus.POSTED }
     val totalRevenue = postedReceipts.fold(0L) { acc, v -> acc + v.amountIqd }
     val totalExpenses = postedPayments.fold(0L) { acc, v -> acc + v.amountIqd }
 
-    val activeInvoices = invoices.filter { it.status != InvoiceStatus.CANCELLED }
-    val totalInvoiced = activeInvoices.fold(0L) { acc, i -> acc + i.netAmountIqd }
-    val totalCollected = activeInvoices.fold(0L) { acc, i -> acc + i.paidIqd }
-    val totalOutstanding = activeInvoices.fold(0L) { acc, i -> acc + i.remainingIqd }
+    val tuitionSummary = if (includeTuitionMetrics) {
+      val activeInvoices = invoices.filter { it.status != InvoiceStatus.CANCELLED }
+      TuitionFinanceSummary(
+        totalInvoicedNetIqd = activeInvoices.fold(0L) { acc, i -> acc + i.netAmountIqd },
+        totalCollectedOnInvoicesIqd = activeInvoices.fold(0L) { acc, i -> acc + i.paidIqd },
+        totalOutstandingIqd = activeInvoices.fold(0L) { acc, i -> acc + i.remainingIqd },
+      )
+    } else {
+      null
+    }
 
-    val catTotals = categories.mapNotNull { cat ->
-      val matching = vouchers.filter {
+    val catTotals = scopedCategories.mapNotNull { cat ->
+      val matching = scopedVouchers.filter {
         it.categoryId == cat.id &&
           it.status == VoucherStatus.POSTED &&
           it.voucherType != VoucherType.REVERSAL
@@ -199,12 +231,13 @@ object IqdMoneyUtils {
       totalRevenueIqd = totalRevenue,
       totalExpensesIqd = totalExpenses,
       netBalanceIqd = totalRevenue - totalExpenses,
-      totalInvoicedNetIqd = totalInvoiced,
-      totalCollectedOnInvoicesIqd = totalCollected,
-      totalOutstandingIqd = totalOutstanding,
-      activeVouchersCount = vouchers.count { it.status == VoucherStatus.POSTED && it.voucherType != VoucherType.REVERSAL },
-      reversedVouchersCount = vouchers.count { it.status == VoucherStatus.REVERSED },
+      totalInvoicedNetIqd = tuitionSummary?.totalInvoicedNetIqd ?: 0L,
+      totalCollectedOnInvoicesIqd = tuitionSummary?.totalCollectedOnInvoicesIqd ?: 0L,
+      totalOutstandingIqd = tuitionSummary?.totalOutstandingIqd ?: 0L,
+      activeVouchersCount = scopedVouchers.count { it.status == VoucherStatus.POSTED && it.voucherType != VoucherType.REVERSAL },
+      reversedVouchersCount = scopedVouchers.count { it.status == VoucherStatus.REVERSED },
       categoryTotals = catTotals,
+      tuitionSummary = tuitionSummary,
     )
   }
 

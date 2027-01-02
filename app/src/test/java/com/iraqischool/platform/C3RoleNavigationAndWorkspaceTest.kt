@@ -318,7 +318,7 @@ class C3RoleNavigationAndWorkspaceTest {
     }
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("local_home_list").performScrollToNode(hasTestTag("dashboard_kpi_slot_tasks"))
-    composeRule.onAllNodesWithText("المهام المفتوحة (نطاق المدرسة)", substring = true).assertCountEquals(1)
+    composeRule.onAllNodesWithText("مهام المدرسة المفتوحة", substring = true).assertCountEquals(1)
 
     // TECH_ADMIN: honest operational task scope label + empty priorities state
     composeRule.runOnIdle {
@@ -334,7 +334,7 @@ class C3RoleNavigationAndWorkspaceTest {
     composeRule.onNodeWithTag("local_home_list").performScrollToNode(hasTestTag("dashboard_priorities_empty"))
     composeRule.onNodeWithTag("dashboard_priorities_empty").assertIsDisplayed()
     composeRule.onNodeWithTag("local_home_list").performScrollToNode(hasTestTag("dashboard_kpi_slot_tasks"))
-    composeRule.onAllNodesWithText("المهام التشغيلية (نطاق المدرسة)", substring = true).assertCountEquals(1)
+    composeRule.onAllNodesWithText("المهام التشغيلية المفتوحة", substring = true).assertCountEquals(1)
   }
 
   private fun snapshotFor(role: SchoolRole): LocalDashboardSnapshot = LocalDashboardSnapshot(

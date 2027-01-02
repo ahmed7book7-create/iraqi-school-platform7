@@ -148,7 +148,7 @@ fun RoleHomeScreen(
           RoleHomeGateItem(
             id = "grade_approval",
             title = "اعتماد الدرجات النهائية",
-            description = "متاح في الوضع المحلي عبر قسم الدرجات والامتحانات؛ الاعتماد الخادمي خارج هذا النمط.",
+            description = "متاح في الوضع المحلي عبر قسم الإحصاء الدراسي؛ الاعتماد الخادمي خارج هذا النمط.",
             icon = Icons.Outlined.AssignmentTurnedIn,
             isAvailableNow = false,
           )

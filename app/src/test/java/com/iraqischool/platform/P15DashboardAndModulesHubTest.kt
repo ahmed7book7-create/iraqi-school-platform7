@@ -7,10 +7,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -301,9 +304,13 @@ class P15DashboardAndModulesHubTest {
     }
 
     // On empty DB: NO seals, NO fake 0% — all 4 uncomputable slots show honest "—"
+    // (after P-04 moved quick actions above the KPI/rings zone, teacher coverage sits below the fold)
     composeRule.onNodeWithTag("dashboard_seals_section").assertDoesNotExist()
     composeRule.onAllNodesWithTag("institutional_seal_badge").assertCountEquals(0)
-    composeRule.onAllNodesWithText("—").assertCountEquals(4) // Hero ring + attendance KPI + exams ring + teacher ring
+    composeRule.onAllNodesWithText("—").assertCountEquals(3) // Hero ring + attendance KPI + exams ring
+    composeRule.onNodeWithTag("local_home_list").performScrollToNode(hasTestTag("dashboard_teacher_coverage_card"))
+    composeRule.onNodeWithTag("dashboard_teacher_coverage_card")
+      .assert(hasAnyDescendant(hasText("—"))) // 4th honest "—" (teacher ring)
 
     // On strictly proven snapshot: all 3 approved seals render
     composeRule.runOnIdle { snapshot = provenSnapshot }

@@ -331,6 +331,8 @@ class P16AAttendanceUiTest {
 
     waitUntil { !vm.uiState.value.isLoading && vm.uiState.value.records.isNotEmpty() }
     composeRule.onNodeWithTag("attendance_stats_card").assertIsDisplayed()
+    composeRule.onNodeWithTag("attendance_open_filters_button").performScrollTo().performClick()
+    composeRule.waitForIdle()
     composeRule.onNodeWithTag("attendance_status_chip_PRESENT").performScrollTo().assertHeightIsAtLeast(47.9.dp)
   }
 }

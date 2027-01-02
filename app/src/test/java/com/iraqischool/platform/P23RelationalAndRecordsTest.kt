@@ -221,14 +221,14 @@ class P23RelationalAndRecordsTest {
     )
 
     // Record all 4 statuses on a fresh day
-    val r1 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, teacher2Id, "sec_demo_p1_a", "std_demo_01", "2026-12-25", AttendanceStatus.PRESENT)
-    val r2 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, teacher2Id, "sec_demo_p1_a", "std_demo_02", "2026-12-25", AttendanceStatus.LATE, "تأخر 15 دقيقة")
-    val r3 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.PRINCIPAL, principalId(), "sec_demo_p1_b", "std_demo_03", "2026-12-25", AttendanceStatus.ABSENT)
-    val r4 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.VICE_PRINCIPAL, "prof_vp", "sec_demo_p6_a", "std_demo_04", "2026-12-25", AttendanceStatus.EXCUSED, "إجازة")
+    val r1 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, teacher2Id, "sec_demo_p1_a", "std_demo_01", "2026-11-17", AttendanceStatus.PRESENT)
+    val r2 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, teacher2Id, "sec_demo_p1_a", "std_demo_02", "2026-11-17", AttendanceStatus.LATE, "تأخر 15 دقيقة")
+    val r3 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.PRINCIPAL, principalId(), "sec_demo_p1_b", "std_demo_03", "2026-11-17", AttendanceStatus.ABSENT)
+    val r4 = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.VICE_PRINCIPAL, "prof_vp", "sec_demo_p6_a", "std_demo_04", "2026-11-17", AttendanceStatus.EXCUSED, "إجازة")
     assertTrue(r1 is LocalRepositoryResult.Success && r2 is LocalRepositoryResult.Success && r3 is LocalRepositoryResult.Success && r4 is LocalRepositoryResult.Success)
 
     // Duplicate same student + same day -> BLOCKED
-    val dup = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, teacher2Id, "sec_demo_p1_a", "std_demo_01", "2026-12-25", AttendanceStatus.ABSENT)
+    val dup = s.attendanceRepo.recordAttendance(s.schoolId, SchoolRole.TEACHER, teacher2Id, "sec_demo_p1_a", "std_demo_01", "2026-11-17", AttendanceStatus.ABSENT)
     assertTrue(dup is LocalRepositoryResult.ValidationError)
 
     // Update status allowed for assigned TEACHER
@@ -236,7 +236,7 @@ class P23RelationalAndRecordsTest {
     assertTrue(s.attendanceRepo.updateAttendanceRecord(s.schoolId, SchoolRole.TEACHER, teacher2Id, id1, AttendanceStatus.EXCUSED, "عذر رسمي") is LocalRepositoryResult.Success)
 
     val dayRecords = (s.attendanceRepo.observeAttendanceRecords(s.schoolId, SchoolRole.PRINCIPAL).first() as LocalRepositoryResult.Success).data
-      .filter { it.attendanceDateIso == "2026-12-25" }
+      .filter { it.attendanceDateIso == "2026-11-17" }
     val stats = GradeCalculator.computeAttendanceStats(dayRecords)
     assertEquals(4, stats.totalRecords)
     assertEquals(0, stats.presentCount)
@@ -355,7 +355,7 @@ class P23RelationalAndRecordsTest {
     val concurrent = (1..5).map { async(Dispatchers.Default) { s1.p23Seeder.ensureSeeded(s1.schoolId) } }.awaitAll()
     assertTrue(concurrent.none { it })
 
-    val attId = (s1.attendanceRepo.recordAttendance(s1.schoolId, SchoolRole.TEACHER, P32TeacherLinksDemoSeeder.TEACHER_2_PROFILE_ID, "sec_demo_p1_a", "std_demo_01", "2026-12-29", AttendanceStatus.LATE, "تأخر") as LocalRepositoryResult.Success).data
+    val attId = (s1.attendanceRepo.recordAttendance(s1.schoolId, SchoolRole.TEACHER, P32TeacherLinksDemoSeeder.TEACHER_2_PROFILE_ID, "sec_demo_p1_a", "std_demo_01", "2026-11-15", AttendanceStatus.LATE, "تأخر") as LocalRepositoryResult.Success).data
     s1.db.close()
 
     val context = ApplicationProvider.getApplicationContext<Context>()
@@ -369,9 +369,9 @@ class P23RelationalAndRecordsTest {
 
     val db2 = openDiskDb(dbName)
     assertFalse(P23AcademicRecordsDemoSeeder(db2.p23SeedDao()).ensureSeeded(s1.schoolId))
-    assertEquals(10, db2.attendanceDao().countAttendanceRecords(s1.schoolId))
-    assertEquals(3, db2.gradesExamsDao().countExams(s1.schoolId))
-    assertEquals(5, db2.gradesExamsDao().countAllGrades(s1.schoolId))
+    assertEquals(161, db2.attendanceDao().countAttendanceRecords(s1.schoolId))
+    assertEquals(8, db2.gradesExamsDao().countExams(s1.schoolId))
+    assertEquals(15, db2.gradesExamsDao().countAllGrades(s1.schoolId))
     assertTrue(db2.attendanceDao().getRecordById(s1.schoolId, attId) != null)
   }
 }

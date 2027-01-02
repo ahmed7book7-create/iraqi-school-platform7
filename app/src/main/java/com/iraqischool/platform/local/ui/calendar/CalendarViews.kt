@@ -440,7 +440,7 @@ fun LinkedExamCalendarCard(exam: CalendarDisplayItem.LinkedExamItem) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       Text(
-        "عرض مباشر من جدول الامتحانات دون نسخ متعارضة — للتعديل افتح قسم الدرجات والامتحانات.",
+        "عرض مباشر من جدول الامتحانات دون نسخ متعارضة — للتعديل افتح قسم الإحصاء الدراسي.",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )

@@ -191,7 +191,7 @@ class C42SchemaV8MigrationTest {
         assertTrue("local_exams must NOT contain weightPercent in C4.2 (Decision D)", "weightPercent" !in examCols)
 
         // 4. Schema integrity: 28 tables, PRAGMA foreign_keys = ON, zero FK violations
-        assertEquals(8, LocalSchoolDatabase.SCHEMA_VERSION)
+        assertEquals(9, LocalSchoolDatabase.SCHEMA_VERSION)
         val schema8 = schemaFile(8)
         assertTrue("Exported schema 8.json must exist at ${schema8.absolutePath}", schema8.exists())
         val db8Obj = JSONObject(schema8.readText()).getJSONObject("database")
@@ -374,7 +374,7 @@ class C42SchemaV8MigrationTest {
     try {
       runBlocking {
         val sqlDb = freshDb.openHelper.writableDatabase
-        sqlDb.execSQL("INSERT INTO local_schools VALUES ('sf', 'IRQ-F', 'مدرسة حديثة', 'بغداد', 'الكرخ', 'تربية الكرخ', 'MIXED', 'مدير', 1, 0, 1000, 1000)")
+        sqlDb.execSQL("INSERT INTO local_schools VALUES ('sf', 'IRQ-F', 'مدرسة حديثة', 'بغداد', 'الكرخ', 'تربية الكرخ', 'MIXED', 'مدير', 1, 0, 1000, 1000, 'PRIVATE', 1, NULL)")
         sqlDb.execSQL("INSERT INTO local_academic_years VALUES ('yf', 'sf', '2026-2027', '2026-09-21', '2027-06-15', 1, 0, 1000)")
         sqlDb.execSQL("INSERT INTO local_grade_levels VALUES ('gf', 'sf', 'الأول المتوسط', 'INTERMEDIATE', 1, 0, 1000, 1000)")
         sqlDb.execSQL("INSERT INTO local_sections VALUES ('secf', 'sf', 'yf', 'gf', 'أ', 30, '101', 0, 1000, 1000)")
